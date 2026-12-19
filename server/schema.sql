@@ -186,6 +186,20 @@ create table if not exists oauth_states (
 
 create index if not exists oauth_states_expires_idx on oauth_states (expires_at);
 
+-- One row per connected Page / Instagram account / WhatsApp number. This is
+-- what the webhook and the send routes use: it must outlive an admin's browser
+-- session, because Meta calls us when no one is logged in.
+create table if not exists meta_connections (
+  id text primary key,
+  kind text not null check (kind in ('page', 'whatsapp')),
+  page_id text,
+  page_name text,
+  instagram_id text,
+  phone_number_id text,
+  access_token_encrypted text not null,
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists webhook_events (
   id text primary key,
   channel text not null check (channel in ('facebook', 'instagram', 'whatsapp')),

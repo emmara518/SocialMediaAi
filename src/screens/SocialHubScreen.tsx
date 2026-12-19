@@ -892,11 +892,10 @@ export function SocialHubScreen({
                 </select>
               </div>
 
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
                     { id: 'page', label: 'منشور صفحة' },
-                    { id: 'groups', label: 'بوست جروبات' },
                     { id: 'instagram', label: 'إنستجرام' },
                   ] as const
                 ).map((tone) => (
@@ -1028,102 +1027,9 @@ export function SocialHubScreen({
                 />
               </label>
 
-              {/* Facebook Groups Selection + Manual Group ID Adder */}
-              <div className="p-3.5 rounded-2xl bg-[#FAF9FE] border border-[var(--luster-border)] space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] text-[#4F46E5] flex items-center justify-center shrink-0">
-                      <Users className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-extrabold text-[#1A1625]">
-                        جروبات فيسبوك ({selectedGroupIds.length} محدد)
-                      </p>
-                      <p className="text-xs text-[#6B6580]">
-                        انشر في جروباتك المربوطة أو أضف معرّف جروب
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {allAvailableGroups.length > 0 ? (
-                  <div className="space-y-2">
-                    {allAvailableGroups.map((grp) => {
-                      const checked = selectedGroupIds.includes(grp.id);
-                      return (
-                        <div
-                          key={grp.id}
-                          className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-[var(--luster-border)]"
-                        >
-                          <label className="flex items-center gap-2.5 flex-1 min-w-0 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleGroupSelection(grp.id)}
-                              className="w-5 h-5 accent-[#6D28D9] shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <p className="text-sm font-bold text-[#1A1625] truncate">
-                                {grp.name}
-                              </p>
-                              <p dir="ltr" className="text-xs text-[#7C7591]">
-                                {grp.id} · {grp.badge}
-                              </p>
-                            </div>
-                          </label>
-                          {grp.isCustom && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveCustomGroup(grp.id)}
-                              aria-label="حذف الجروب"
-                              className="w-8 h-8 rounded-lg bg-[#FEF2F2] text-[#DC2626] flex items-center justify-center shrink-0"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-xs text-[#6B6580] leading-relaxed">
-                    لم يتم استيراد جروبات من Meta بعد. يمكنك إضافة معرّف الجروب
-                    (Group ID) أدناه لتحديده للنشر:
-                  </p>
-                )}
-
-                <form
-                  onSubmit={handleAddCustomGroup}
-                  className="grid grid-cols-1 gap-2 pt-1"
-                >
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      dir="ltr"
-                      value={newGroupId}
-                      onChange={(e) => setNewGroupId(e.target.value)}
-                      placeholder="Group ID (مثال: 123456789)"
-                      className="h-10 rounded-xl bg-white border border-[var(--luster-border-strong)] px-3 text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={newGroupName}
-                      onChange={(e) => setNewGroupName(e.target.value)}
-                      placeholder="اسم الجروب (اختياري)"
-                      className="h-10 rounded-xl bg-white border border-[var(--luster-border-strong)] px-3 text-xs"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={!newGroupId.trim()}
-                    className="min-h-[38px] rounded-xl bg-[#EDE9FE] disabled:opacity-50 text-[#5B21B6] text-xs font-extrabold inline-flex items-center justify-center gap-1"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>إضافة جروب للقائمة</span>
-                  </button>
-                </form>
-              </div>
-
+              {/* Facebook groups cannot be published to through the Graph API:
+                  publish_to_groups and groups_access_member_info were retired with
+                  Graph v19, so publishing is Page + Instagram only. */}
               {/* Instagram Toggle */}
               <label className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#FAF9FE] border border-[var(--luster-border)] cursor-pointer">
                 <div className="flex items-center gap-3 min-w-0">

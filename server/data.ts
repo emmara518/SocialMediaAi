@@ -3,6 +3,8 @@ import type { Request, Response } from 'express';
 import { many, one, query, withTransaction } from './db.ts';
 import type { DbExecutor } from './db.ts';
 import { formatClock, formatDateTimeLabel } from './format.ts';
+import { findConnection } from './connections.ts';
+import { graphSend } from './meta/graph.ts';
 import type {
   ActivityItem,
   BootstrapPayload,
@@ -482,6 +484,47 @@ export async function addMessage(
   return loadConversation(conversationId);
 }
 
+export interface DeliveryResult {
+  sent: boolean;
+  error?: string;
+}
+
+/**
+ * Sends an operator's message to the customer through Meta.
+ * The message is already stored when this runs, so a delivery failure loses
+ * nothing — it surfaces as an error and the conversation stays human-owned.
+ */
+export async function deliverToCustomer(
+  conversationId: string,
+  text: string
+): Promise<DeliveryResult> {
+  const conversation = await one<{
+    channel: 'whatsapp' | 'facebook' | 'instagram';
+    external_thread_id: string | null;
+  }>('select channel, external_thread_id from conversations where id = $1', [conversationId]);
+
+  if (!conversation?.external_thread_id) {
+    return { sent: false, error: 'هذه المحادثة غير مربوطة بقناة ميتا، فلم تُرسل الرسالة.' };
+  }
+
+  const connection = await findConnection(conversation.channel);
+  if (!connection) {
+    return { sent: false, error: 'لا يوجد حساب ميتا مربوط، فلم تُرسل الرسالة إلى العميل.' };
+  }
+
+  const delivery = await graphSend({
+    channel: conversation.channel,
+    recipientId: conversation.external_thread_id,
+    text,
+    accessToken: connection.accessToken,
+    pageId: connection.pageId,
+    instagramId: connection.instagramId,
+    phoneNumberId: connection.phoneNumberId,
+  });
+
+  return delivery.ok ? { sent: true } : { sent: false, error: delivery.error };
+}
+
 export async function setControlMode(
   conversationId: string,
   mode: ConversationControlMode,
@@ -790,7 +833,8 @@ export function createDataRouter(): Router {
       attachment,
     });
     if (!conversation) return fail(res, 404, 'المحادثة غير موجودة.');
-    res.json({ conversation });
+    const delivery = await deliverToCustomer(conversation.id, text || (attachment?.title ?? ''));
+    res.json({ conversation, delivery });
   });
 
   router.post('/orders', async (req: Request, res: Response) => {

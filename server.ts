@@ -5,7 +5,6 @@ import type { Request, Response } from 'express';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI, Type } from '@google/genai';
 import {
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
@@ -39,6 +38,10 @@ import {
 } from './server/auth.ts';
 import { assertDatabaseReady, isDbConfigured } from './server/db.ts';
 import { createDataRouter } from './server/data.ts';
+import { ingestIncomingMessage } from './server/inbox.ts';
+import { syncConnectionsFromSession } from './server/connections.ts';
+import { generateSalesReply } from './server/ai/salesReply.ts';
+import { AiNotConfiguredError, generateJson, generateText, isAiConfigured } from './server/ai/provider.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -60,8 +63,6 @@ const META_SCOPES = [
   'instagram_manage_messages',
   'instagram_manage_comments',
   'instagram_content_publish',
-  'groups_access_member_info',
-  'publish_to_groups',
   'business_management',
   'whatsapp_business_management',
   'whatsapp_business_messaging',
@@ -83,21 +84,6 @@ const STATE_COOKIE_OPTIONS = {
 
 interface RequestWithRawBody extends Request {
   rawBody?: Buffer;
-}
-
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env['GEMINI_API_KEY'];
-  if (!apiKey) {
-    throw new Error('MISSING_GEMINI_API_KEY');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
 }
 
 interface StrategistBody {
@@ -159,36 +145,6 @@ async function fetchMetaConnectedAssets(userAccessToken: string): Promise<{
     }
   } catch {
     // Non-fatal: continue to groups & WABA discovery
-  }
-
-  try {
-    const groupsUrl = new URL(
-      `https://graph.facebook.com/${META_GRAPH_VERSION}/me/groups`
-    );
-    groupsUrl.searchParams.set('fields', 'id,name,privacy,administrator');
-    const groupsRes = await fetch(groupsUrl.toString(), {
-      headers: { Authorization: `Bearer ${userAccessToken}` },
-    });
-    if (groupsRes.ok) {
-      const json = (await groupsRes.json()) as {
-        data?: Array<{
-          id: string;
-          name: string;
-          privacy?: string;
-          administrator?: boolean;
-        }>;
-      };
-      for (const grp of json.data ?? []) {
-        groups.push({
-          id: grp.id,
-          name: grp.name,
-          privacy: grp.privacy,
-          administrator: grp.administrator,
-        });
-      }
-    }
-  } catch {
-    // Non-fatal: continue to WABA discovery
   }
 
   try {
@@ -360,14 +316,17 @@ export async function createApp(): Promise<express.Express> {
 
       const assets = await fetchMetaConnectedAssets(tokenData.access_token);
       const sessionId = crypto.randomBytes(32).toString('hex');
-      await saveMetaSession(sessionId, {
+      const sessionData = {
         userAccessToken: tokenData.access_token,
         pages: assets.pages,
         groups: assets.groups,
         whatsappNumbers: assets.whatsappNumbers,
         selectedPageId: assets.pages[0]?.id,
         selectedWhatsAppPhoneId: assets.whatsappNumbers[0]?.id,
-      });
+      };
+      await saveMetaSession(sessionId, sessionData);
+      // Persist the accounts the webhook will answer from, encrypted at rest.
+      await syncConnectionsFromSession({ ...sessionData, expiresAt: Date.now() });
 
       res.cookie(SESSION_COOKIE_NAME, sessionId, {
         ...BASE_COOKIE_OPTIONS,
@@ -1183,13 +1142,10 @@ export async function createApp(): Promise<express.Express> {
       productsContext?: unknown;
     };
 
-    let ai: GoogleGenAI;
-    try {
-      ai = getGeminiClient();
-    } catch {
+    if (!isAiConfigured()) {
       res.status(503).json({
         error:
-          'مفتاح Gemini API غير مهيأ حالياً. يرجى التحقق من Settings > Secrets.',
+          'مسارات الذكاء الاصطناعي متوقفة: لم يُعدّ مزوّد (AI_PROVIDER ومفتاحه). باقي اللوحة يعمل طبيعياً.',
       });
       return;
     }
@@ -1241,12 +1197,7 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
 - لا تبالغ في الرموز التعبيرية.`;
       }
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-      });
-
-      const text = (response.text ?? '').trim();
+      const text = (await generateText({ prompt })).trim();
       if (!text) {
         res.status(502).json({ error: 'لم يتم توليد محتوى من الذكاء الاصطناعي.' });
         return;
@@ -1329,21 +1280,24 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
     });
 
     if (payload.object === 'page' || payload.object === 'instagram') {
-      const channel = payload.object === 'instagram' ? 'instagram' : 'facebook';
+      const channel: 'facebook' | 'instagram' =
+        payload.object === 'instagram' ? 'instagram' : 'facebook';
       for (const entry of payload.entry ?? []) {
         for (const evt of entry.messaging ?? []) {
-          if (evt.message?.text) {
-            await recordWebhookEvent({
-              id: evt.message.mid || `meta-${Date.now()}`,
-              channel,
-              senderId: evt.sender?.id || 'unknown',
-              senderName:
-                channel === 'instagram' ? 'عميل إنستجرام' : 'عميل فيسبوك',
-              text: evt.message.text,
-              timestamp: nowLabel,
-              recipientId: evt.recipient?.id || entry.id || '',
-            });
-          }
+          if (!evt.message?.text) continue;
+          const event = {
+            id: evt.message.mid || `meta-${Date.now()}`,
+            channel,
+            senderId: evt.sender?.id || 'unknown',
+            senderName:
+              channel === 'instagram' ? 'عميل إنستجرام' : 'عميل فيسبوك',
+            text: evt.message.text,
+            timestamp: nowLabel,
+            recipientId: evt.recipient?.id || entry.id || '',
+          };
+          await recordWebhookEvent(event);
+          // The loop: store, answer, deliver, escalate.
+          await ingestIncomingMessage({ ...event, externalId: event.id });
         }
       }
     } else if (payload.object === 'whatsapp_business_account') {
@@ -1352,21 +1306,20 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
           const val = change.value;
           const contacts = val?.contacts ?? [];
           for (const msg of val?.messages ?? []) {
-            if (msg.text?.body) {
-              const matchedContact = contacts.find(
-                (c) => c.wa_id === msg.from
-              );
-              await recordWebhookEvent({
-                id: msg.id || `wa-${Date.now()}`,
-                channel: 'whatsapp',
-                senderId: msg.from || 'unknown',
-                senderName:
-                  matchedContact?.profile?.name || msg.from || 'عميل واتساب',
-                text: msg.text.body,
-                timestamp: nowLabel,
-                recipientId: val?.metadata?.phone_number_id || entry.id || '',
-              });
-            }
+            if (!msg.text?.body) continue;
+            const matchedContact = contacts.find((c) => c.wa_id === msg.from);
+            const event = {
+              id: msg.id || `wa-${Date.now()}`,
+              channel: 'whatsapp' as const,
+              senderId: msg.from || 'unknown',
+              senderName:
+                matchedContact?.profile?.name || msg.from || 'عميل واتساب',
+              text: msg.text.body,
+              timestamp: nowLabel,
+              recipientId: val?.metadata?.phone_number_id || entry.id || '',
+            };
+            await recordWebhookEvent(event);
+            await ingestIncomingMessage({ ...event, externalId: event.id });
           }
         }
       }
@@ -1389,13 +1342,10 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
       return;
     }
 
-    let ai: GoogleGenAI;
-    try {
-      ai = getGeminiClient();
-    } catch {
+    if (!isAiConfigured()) {
       res.status(503).json({
         error:
-          'مفتاح Gemini API غير مهيأ حالياً. يرجى التأكد من إضافته في إعدادات الأسرار (Settings > Secrets).',
+          'مسارات الذكاء الاصطناعي متوقفة: لم يُعدّ مزوّد (AI_PROVIDER ومفتاحه). باقي اللوحة يعمل طبيعياً.',
       });
       return;
     }
@@ -1425,15 +1375,9 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
           historyLines ? `\n\nسياق الحوار السابق:\n${historyLines}` : ''
         }\n\nسؤال المستخدم الحالي:\n${prompt}`;
 
-        const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: fullPrompt,
-          config: {
-            systemInstruction: SYSTEM_PROMPT,
-          },
-        });
-
-        const reply = (response.text ?? '').trim();
+        const reply = (
+          await generateText({ prompt: fullPrompt, system: SYSTEM_PROMPT })
+        ).trim();
         if (!reply) {
           res.status(502).json({
             error: 'لم يتم استلام رد من المساعد الذكي، يرجى المحاولة مرة أخرى.',
@@ -1461,62 +1405,43 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
 النطاق السوقي: ${marketLabel}
 الطلب: ${prompt}${contextBlock}`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: fullPrompt,
-        config: {
-          systemInstruction: SYSTEM_PROMPT,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              headline: {
-                type: Type.STRING,
-                description: 'عنوان تنفيذي موجز للتحليل أو الخطة',
-              },
-              executiveSummary: {
-                type: Type.STRING,
-                description: 'ملخص تنفيذي مركز من سطرين إلى ثلاثة أسطر',
-              },
-              cards: {
-                type: Type.ARRAY,
-                description: 'من 3 إلى 4 توصيات عملية مرتبة حسب الأولوية',
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    title: { type: Type.STRING },
-                    insight: { type: Type.STRING },
-                    actionStep: { type: Type.STRING },
-                    expectedImpact: { type: Type.STRING },
-                    tag: { type: Type.STRING },
-                  },
-                  required: [
-                    'title',
-                    'insight',
-                    'actionStep',
-                    'expectedImpact',
-                    'tag',
-                  ],
+      const parsed = await generateJson({
+        prompt: fullPrompt,
+        system: SYSTEM_PROMPT,
+        schema: {
+          type: 'object',
+          properties: {
+            headline: {
+              type: 'string',
+              description: 'عنوان تنفيذي موجز للتحليل أو الخطة',
+            },
+            executiveSummary: {
+              type: 'string',
+              description: 'ملخص تنفيذي مركز من سطرين إلى ثلاثة أسطر',
+            },
+            cards: {
+              type: 'array',
+              description: 'من 3 إلى 4 توصيات عملية مرتبة حسب الأولوية',
+              items: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string' },
+                  insight: { type: 'string' },
+                  actionStep: { type: 'string' },
+                  expectedImpact: { type: 'string' },
+                  tag: { type: 'string' },
                 },
-              },
-              marketingCopy: {
-                type: Type.STRING,
-                description:
-                  'رسالة تسويقية أو إعلان قصير جاهز للنسخ والنشر على واتساب أو المنصات الاجتماعية',
+                required: ['title', 'insight', 'actionStep', 'expectedImpact', 'tag'],
               },
             },
-            required: [
-              'headline',
-              'executiveSummary',
-              'cards',
-              'marketingCopy',
-            ],
+            marketingCopy: {
+              type: 'string',
+              description: 'رسالة تسويقية أو إعلان قصير جاهز للنسخ والنشر',
+            },
           },
+          required: ['headline', 'executiveSummary', 'cards', 'marketingCopy'],
         },
       });
-
-      const raw = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(raw);
       res.json({ mode, brief: parsed });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -1551,139 +1476,65 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
       products?: Array<{
         name: string;
         category: string;
-        availability: string;
-        pricesBySize: Array<{
-          size: string;
-          retail: string;
-          wholesale: string;
-          bulkWholesale: string;
-        }>;
+        availability: 'available' | 'low_stock' | 'unavailable';
+        pricesBySize: Array<{ size: string; retail: string; wholesale: string; bulkWholesale: string }>;
       }>;
       knowledgeBase?: Array<{ title: string; summary: string }>;
       draftOnly?: boolean;
     };
 
-    // Server-side guard: AI must never auto-send if a human employee has taken over
-    if (body.controlMode === 'human_active' && !body.draftOnly) {
-      res.json({ skipped: true, reason: 'HUMAN_ACTIVE' });
-      return;
-    }
-
-    let ai: GoogleGenAI;
     try {
-      ai = getGeminiClient();
-    } catch {
-      res.status(503).json({
-        error:
-          'مفتاح Gemini API غير مهيأ حالياً. يرجى التحقق من Settings > Secrets.',
-      });
-      return;
-    }
-
-    const marketLabel =
-      body.market === 'SA' ? 'السعودية (العملة: ر.س)' : 'مصر (العملة: ج.م)';
-    const historyText = (body.messages ?? [])
-      .slice(-10)
-      .map((m) => {
-        const who =
-          m.sender === 'customer'
-            ? `العميل (${body.customerName || 'عميل'})`
-            : m.sender === 'human'
-            ? 'الموظف البشري'
-            : 'مساعد LUSTER';
-        return `${who}: ${m.text}`;
-      })
-      .join('\n');
-
-    const prompt = `أنت مساعد المبيعات الذكي الرسمي لعلامة LUSTER عبر ${
-      body.channel === 'instagram'
-        ? 'إنستجرام'
-        : body.channel === 'facebook'
-        ? 'ماسنجر فيسبوك'
-        : 'واتساب'
-    }.
-سوق العميل: ${marketLabel}
-
-المنتجات والأسعار المعتمدة لسوق العميل (استخدم هذه الأسعار بدقة ولا تخترع أي سعر غير موجود):
-${JSON.stringify(body.products ?? [], null, 2)}
-
-قاعدة المعرفة وسياسات LUSTER:
-${JSON.stringify(body.knowledgeBase ?? [], null, 2)}
-
-سجل المحادثة:
-${historyText}
-
-المطلوب:
-- أجب على آخر رسالة من العميل بالعربية الواضحة والمختصرة والمناسبة لرسائل الدردشة.
-- إذا سأل العميل عن خصم خاص، أو جملة الجملة بكميات ضخمة، أو تعديل طلب مؤكد، أو سطح حساس مثل الرخام الطبيعي غير المذكور صراحةً كمناسب للمنتج، اجعل shouldEscalateToHuman = true وأخبر العميل بلباقة أنه سيتم تحويله لأحد مسؤولي المبيعات أو أعطه التوجيه من قاعدة المعرفة.
-- إذا كان السؤال واضحاً عن المنتجات أو الأسعار أو الأحجام، أجب بالأسعار الدقيقة حسب سوق العميل وادعُه لتأكيد الطلب (مع تذكير أن الطلب يخضع لموافقة الإدارة النهائية).`;
-
-    try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: {
-                type: Type.STRING,
-                description: 'الرد المقترح باللغة العربية لإرساله للعميل',
-              },
-              shouldEscalateToHuman: {
-                type: Type.BOOLEAN,
-                description:
-                  'هل تتطلب الرسالة تدخل موظف بشري (مثل خصومات خاصة أو تعديل طلب أو استفسار فني حساس)؟',
-              },
-              escalationReason: {
-                type: Type.STRING,
-                description: 'سبب مختصر للتصعيد إن وجد',
-              },
-            },
-            required: ['reply', 'shouldEscalateToHuman'],
-          },
-        },
+      const result = await generateSalesReply({
+        customerName: body.customerName ?? 'عميل',
+        market: body.market === 'SA' ? 'SA' : 'EG',
+        channel: body.channel ?? 'whatsapp',
+        controlMode: body.controlMode,
+        messages: body.messages ?? [],
+        products: body.products ?? [],
+        knowledgeBase: body.knowledgeBase ?? [],
+        draftOnly: Boolean(body.draftOnly),
       });
 
-      const raw = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(raw) as {
-        reply?: string;
-        shouldEscalateToHuman?: boolean;
-        escalationReason?: string;
-      };
-
-      if (!parsed.reply) {
+      if (result.skipped) {
+        res.json({ skipped: true, reason: result.reason });
+        return;
+      }
+      if (!result.reply) {
         res.status(502).json({
           error: 'لم يرد المساعد الذكي بمحتوى صالح، يرجى المحاولة مرة أخرى.',
         });
         return;
       }
-
       res.json({
         skipped: false,
-        reply: parsed.reply,
-        shouldEscalateToHuman: Boolean(parsed.shouldEscalateToHuman),
-        escalationReason: parsed.escalationReason ?? '',
+        reply: result.reply,
+        shouldEscalateToHuman: Boolean(result.shouldEscalateToHuman),
+        escalationReason: result.escalationReason ?? '',
       });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED')) {
-        res.status(403).json({
+      const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof AiNotConfiguredError) {
+        res.status(503).json({
           error:
-            'تعذر التحقق من مفتاح Gemini API. يرجى مراجعة المفتاح في Settings > Secrets.',
+            'الردود الآلية متوقفة: لم يُعدّ مزوّد الذكاء الاصطناعي (AI_PROVIDER ومفتاحه). باقي اللوحة يعمل طبيعياً.',
         });
         return;
       }
-      if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
+      if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
         res.status(429).json({
           error: 'تم تجاوز الحد المؤقت لطلبات الذكاء الاصطناعي، حاول بعد لحظات.',
         });
         return;
       }
-      res.status(500).json({
-        error: 'تعذر توليد رد المساعد الذكي عبر الخادم.',
-      });
+      if (
+        message.includes('API_KEY_INVALID') ||
+        message.includes('PERMISSION_DENIED') ||
+        message.includes('401')
+      ) {
+        res.status(403).json({ error: 'تعذر التحقق من مفتاح مزوّد الذكاء الاصطناعي.' });
+        return;
+      }
+      res.status(500).json({ error: 'تعذر توليد رد المساعد الذكي عبر الخادم.' });
     }
   });
 

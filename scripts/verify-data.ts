@@ -23,6 +23,7 @@ process.env['ADMIN_EMAIL'] = 'admin@luster.test';
 process.env['ADMIN_PASSWORD'] = 'a-long-admin-password';
 process.env['META_APP_SECRET'] = 'test-app-secret';
 process.env['APP_URL'] = 'http://127.0.0.1:3000';
+process.env['SESSION_SECRET'] = 'test-session-secret-1234567890';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const schema = fs.readFileSync(path.join(here, '..', 'server', 'schema.sql'), 'utf8');
@@ -70,12 +71,12 @@ async function main(): Promise<void> {
   const names = tables.rows.map((row) => row.table_name);
   for (const expected of [
     'activities', 'auth_sessions', 'conversations', 'customers', 'knowledge_entries',
-    'messages', 'meta_sessions', 'notifications', 'oauth_states', 'order_items',
+    'messages', 'meta_connections', 'meta_sessions', 'notifications', 'oauth_states', 'order_items',
     'orders', 'product_prices', 'products', 'settings', 'users', 'webhook_events',
   ]) {
     check(`table ${expected}`, names.includes(expected));
   }
-  check('schema is re-runnable', names.length === 16, `got ${names.length} tables`);
+  check('schema is re-runnable', names.length === 17, `got ${names.length} tables`);
   const messageColumns = await db.query<{ column_name: string }>(
     `select column_name from information_schema.columns
       where table_name = 'messages' and column_name = 'attachment'`
@@ -264,6 +265,136 @@ async function main(): Promise<void> {
     await meta.recordWebhookEvent({ id: 'mid-9', channel: 'facebook', senderId: 'psid-9', senderName: 'x', text: 'y', timestamp: '00:00', recipientId: 'page-1' });
     return (await meta.getRecordedWebhookEvents()).filter((event) => event.id === 'mid-9').length === 1;
   })());
+
+  console.log('inbox loop');
+  const { setGraphSender } = await import('../server/meta/graph.ts');
+  const { setSalesReplyGenerator } = await import('../server/ai/salesReply.ts');
+  const { ingestIncomingMessage } = await import('../server/inbox.ts');
+  const connections = await import('../server/connections.ts');
+  const secrets = await import('../server/secrets.ts');
+
+  const encrypted = secrets.encryptSecret('page-token-123');
+  check('access tokens encrypt and decrypt', secrets.decryptSecret(encrypted) === 'page-token-123');
+  check('stored token is not plaintext', !encrypted.includes('page-token-123'));
+
+  await connections.upsertPageConnection({
+    pageId: 'page-1',
+    pageName: 'LUSTER',
+    accessToken: 'page-token-123',
+    instagramId: 'ig-1',
+  });
+  const connection = await connections.findConnection('facebook', 'page-1');
+  check('connection round-trips through the database', connection?.accessToken === 'page-token-123');
+  const listed = await connections.listConnections();
+  check('listing connections never exposes the token', JSON.stringify(listed).indexOf('page-token-123') === -1);
+
+  await data.updateSettings({ aiAutoReplyEnabled: true });
+
+  const sends: Array<{ channel: string; recipientId: string; text: string; pageId?: string | null }> = [];
+  setGraphSender(async (input) => {
+    sends.push({ channel: input.channel, recipientId: input.recipientId, text: input.text, pageId: input.pageId });
+    return { ok: true, messageId: `sent-${sends.length}` };
+  });
+  setSalesReplyGenerator(async () => ({
+    reply: 'أهلاً بك، سعر مزيل الدهون 4 لتر 390 ج.م.',
+    shouldEscalateToHuman: false,
+  }));
+
+  const first = await ingestIncomingMessage({
+    channel: 'facebook',
+    senderId: 'psid-777',
+    senderName: 'عميل جديد',
+    text: 'بكام مزيل الدهون؟',
+    externalId: 'mid-777',
+    recipientId: 'page-1',
+  });
+  check('an incoming message is answered', first.replied === true, JSON.stringify(first));
+  check('the answer goes to the customer', sends[0]?.recipientId === 'psid-777');
+  check('the answer goes out from the connected page', sends[0]?.pageId === 'page-1');
+
+  const loopConversation = first.conversationId ? await data.loadConversation(first.conversationId) : null;
+  check('customer message and AI answer are both stored', (loopConversation?.messages.length ?? 0) === 2, `got ${loopConversation?.messages.length}`);
+  check('the stored answer is the AI one', loopConversation?.messages.at(-1)?.sender === 'ai');
+
+  const duplicate = await ingestIncomingMessage({
+    channel: 'facebook',
+    senderId: 'psid-777',
+    senderName: 'عميل جديد',
+    text: 'بكام مزيل الدهون؟',
+    externalId: 'mid-777',
+    recipientId: 'page-1',
+  });
+  check('a redelivered webhook does not answer twice', duplicate.duplicate === true && sends.length === 1, `sends=${sends.length}`);
+
+  setSalesReplyGenerator(async () => ({
+    reply: 'سأحوّلك لأحد مسؤولي المبيعات.',
+    shouldEscalateToHuman: true,
+    escalationReason: 'خصم خاص',
+  }));
+  const escalated = await ingestIncomingMessage({
+    channel: 'facebook',
+    senderId: 'psid-777',
+    senderName: 'عميل جديد',
+    text: 'عايز خصم خاص',
+    externalId: 'mid-778',
+    recipientId: 'page-1',
+  });
+  check('an escalation still answers the customer', escalated.replied === true);
+  const escalatedConversation = first.conversationId ? await data.loadConversation(first.conversationId) : null;
+  check('an escalated conversation is handed to a human', escalatedConversation?.controlMode === 'needs_human');
+
+  await query(`update conversations set control_mode = 'human_active' where id = $1`, [first.conversationId]);
+  const beforeHuman = sends.length;
+  const silent = await ingestIncomingMessage({
+    channel: 'facebook',
+    senderId: 'psid-777',
+    senderName: 'عميل جديد',
+    text: 'السلام عليكم',
+    externalId: 'mid-779',
+    recipientId: 'page-1',
+  });
+  check(
+    'the assistant stays silent after a human takeover',
+    silent.replied === false && silent.reason === 'HUMAN_ACTIVE' && sends.length === beforeHuman,
+    JSON.stringify(silent)
+  );
+
+  await data.updateSettings({ aiAutoReplyEnabled: false });
+  await query(`update conversations set control_mode = 'ai' where id = $1`, [first.conversationId]);
+  const aiOff = await ingestIncomingMessage({
+    channel: 'facebook',
+    senderId: 'psid-777',
+    senderName: 'عميل جديد',
+    text: 'مرحبا',
+    externalId: 'mid-780',
+    recipientId: 'page-1',
+  });
+  check('the auto-reply switch is respected', aiOff.replied === false && aiOff.reason === 'AI_DISABLED', JSON.stringify(aiOff));
+  await data.updateSettings({ aiAutoReplyEnabled: true });
+
+  const humanReply = await call('POST', `/api/conversations/${first.conversationId}/messages`, {
+    text: 'تم، سأرسل لك التفاصيل',
+  });
+  check('an operator message is delivered to Meta', humanReply.json?.delivery?.sent === true, JSON.stringify(humanReply.json?.delivery));
+  check('delivery uses the customer thread', sends.at(-1)?.recipientId === 'psid-777');
+
+  console.log('AI provider');
+  setSalesReplyGenerator(null);
+  const noProvider = await call('POST', '/api/ai-sales-reply', {
+    customerName: 'x',
+    market: 'EG',
+    channel: 'whatsapp',
+    messages: [{ sender: 'customer', text: 'hi' }],
+    products: [],
+    knowledgeBase: [],
+  });
+  check(
+    'the AI route degrades with a clear message when no provider is configured',
+    noProvider.status === 503 && String(noProvider.json?.error).includes('متوقفة'),
+    `got ${noProvider.status}`
+  );
+  const panelStillWorks = await call('GET', '/api/bootstrap');
+  check('the rest of the panel works without an AI key', panelStillWorks.status === 200);
 
   // A second app instance shares nothing in memory; the cookie must still work
   // because sessions live in Postgres. This is what makes Vercel safe.
