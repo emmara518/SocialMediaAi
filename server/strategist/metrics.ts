@@ -126,6 +126,10 @@ function unavailable(
   };
 }
 
+function moneyLabelFor(market: MarketCode): string {
+  return market === 'SA' ? 'ر.س' : 'ج.م';
+}
+
 function currencyUnit(market: MarketCode): FactUnit {
   return market === 'SA' ? 'SAR' : 'EGP';
 }
@@ -363,6 +367,7 @@ export async function computeMetrics(input: MetricsInput): Promise<MetricsResult
   const economics = computeEconomics(orders, items);
   const conversations = await conversationQuality(input.market, input.from, input.to);
   const unit = currencyUnit(input.market);
+  const moneyLabel = moneyLabelFor(input.market);
 
   const facts: Record<string, MetricFact> = {};
 
@@ -441,10 +446,10 @@ export async function computeMetrics(input: MetricsInput): Promise<MetricsResult
   // ---- margin ----
   if (economics.costCoverage < MIN_COST_COVERAGE) {
     const reason = `التكلفة مسجّلة على ${Math.round(economics.costCoverage * 100)}٪ من الوحدات (الحد ${MIN_COST_COVERAGE * 100}٪).`;
-    facts['m_gross_margin'] = unavailable('m_gross_margin', 'هامش إجمالي', unit, reason, {
+    facts['m_gross_margin'] = unavailable('m_gross_margin', `هامش إجمالي (${moneyLabel})`, unit, reason, {
       coverage: economics.costCoverage,
     });
-    facts['m_gross_margin_pct'] = unavailable('m_gross_margin_pct', 'هامش إجمالي', 'pct', reason, {
+    facts['m_gross_margin_pct'] = unavailable('m_gross_margin_pct', 'هامش إجمالي %', 'pct', reason, {
       coverage: economics.costCoverage,
     });
     facts['m_net_per_order'] = unavailable('m_net_per_order', 'صافي الطلب', unit, reason, {
@@ -453,7 +458,7 @@ export async function computeMetrics(input: MetricsInput): Promise<MetricsResult
   } else {
     facts['m_gross_margin'] = fact({
       id: 'm_gross_margin',
-      label: 'هامش إجمالي',
+      label: `هامش إجمالي (${moneyLabel})`,
       value: round(economics.grossMargin),
       unit,
       coverage: economics.costCoverage,
@@ -463,7 +468,7 @@ export async function computeMetrics(input: MetricsInput): Promise<MetricsResult
     });
     facts['m_gross_margin_pct'] = fact({
       id: 'm_gross_margin_pct',
-      label: 'هامش إجمالي',
+      label: 'هامش إجمالي %',
       value: economics.realizedRevenue > 0 ? round(economics.grossMargin / economics.realizedRevenue, 4) : null,
       unit: 'pct',
       coverage: economics.costCoverage,

@@ -122,6 +122,19 @@ export async function buildReport(input: BuildReportInput): Promise<StrategistRe
     ...(compareFrom ? { compareFrom, compareTo: from } : {}),
   });
 
+  // Two facts can share a label with different units (amount and percentage of
+  // the same margin); the merchant must never see one label on two numbers.
+  const labelCounts = new Map<string, number>();
+  for (const fact of Object.values(metrics.facts)) {
+    labelCounts.set(fact.label, (labelCounts.get(fact.label) ?? 0) + 1);
+  }
+  for (const fact of Object.values(metrics.facts)) {
+    if ((labelCounts.get(fact.label) ?? 0) > 1) {
+      fact.label = fact.unit === 'pct' ? `${fact.label} %` : `${fact.label} (${fact.unit})`;
+      labelCounts.set(fact.label, 1);
+    }
+  }
+
   const findings = evaluateRules(metrics.facts, input.market);
   const assumptions = assumptionsFor(findings);
   const unknowns = buildUnknowns(metrics.facts);

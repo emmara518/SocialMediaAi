@@ -439,6 +439,13 @@ async function main(): Promise<void> {
     keys.join(',')
   );
   check('the report names what it cannot measure', Array.isArray(report?.unknowns) && report.unknowns.length > 0);
+  const factLabels = (report?.facts ?? []).map((fact: { label: string }) => fact.label);
+  check(
+    'no two facts share a label',
+    new Set(factLabels).size === factLabels.length,
+    factLabels.filter((label: string, index: number) => factLabels.indexOf(label) !== index).join(',')
+  );
+
   check(
     'every finding has an action',
     Array.isArray(report?.findings) && report.findings.every((finding: { action?: string }) => Boolean(finding.action))
