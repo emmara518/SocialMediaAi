@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AdvisorHeaderButton } from '../components/layout/AdvisorHeaderButton';
 import {
   Menu,
   Bell,
@@ -71,6 +72,8 @@ export function DashboardScreen() {
         </button>
 
         <BrandMark variant="dark" size="md" showSubtitle />
+
+        <AdvisorHeaderButton />
 
         <button
           type="button"

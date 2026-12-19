@@ -114,6 +114,16 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/j
 
 لازم يرجع `200`.
 
+## قاعدة إلزامية: قاعدة البيانات قبل الكود
+
+أي تغيير في `server/schema.sql` (عمود جديد، جدول، فهرس) **لازم يتنفذ على قاعدة production قبل أو مع النشر**، وإلا المسار الجديد بيرجع 500 وهو منشور:
+
+```bash
+DATABASE_URL='<نص اتصال production>' npm run db:migrate
+```
+
+السكربت idempotent (`create table if not exists` / `add column if not exists`) فتكراره آمن. حصل فعلًا: `/api/strategist/chat` رجع 500 أول نشر لأنه كان محتاج عمود `user_email` لسه ما اتنفذش على Supabase.
+
 ## لو حصلت مشكلة
 
 | العرض | السبب المتوقع | التصرف |

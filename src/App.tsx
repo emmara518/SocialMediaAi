@@ -2,7 +2,6 @@ import React from 'react';
 import { AuthGate } from './components/AuthGate';
 import { LusterProvider, useLuster } from './services/lusterStore';
 import { BottomNav } from './components/layout/BottomNav';
-import { FloatingAiButton } from './components/layout/FloatingAiButton';
 import { NavigationDrawer } from './components/layout/NavigationDrawer';
 import { DashboardScreen } from './screens/DashboardScreen';
 import { ConversationsInboxScreen } from './screens/ConversationsInboxScreen';
@@ -76,7 +75,6 @@ function MobileAppShell() {
       {/* Mobile-only viewport container: full width on phones, centered mobile viewport frame on larger screens with zero desktop layout */}
       <div className="w-full max-w-[430px] mx-auto min-h-dvh bg-[#F7F6FC] relative sm:border-x sm:border-[#DED8F2] sm:shadow-2xl overflow-x-hidden">
         {renderScreen()}
-        <FloatingAiButton />
         <BottomNav />
         <NavigationDrawer />
       </div>
