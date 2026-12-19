@@ -18,7 +18,7 @@ export interface StrategyResult {
   template: StrategyTemplate;
   ok: boolean;
   currency: 'EGP' | 'SAR';
-  steps: Array<{ label: string; value: number; note?: string }>;
+  steps: Array<{ label: string; value: number; unit: 'money' | 'pct'; note?: string }>;
   impact?: { formulaId: string; value: number; unit: string; inputs: Record<string, number> };
   warnings: string[];
   rejectedReason?: string;
@@ -96,6 +96,7 @@ export async function pricingLadder(input: {
     return {
       label: step.label,
       value: step.price,
+      unit: 'money' as const,
       note: `هامش ${Math.round(marginPct * 100)}٪ · ربح ${Math.round(step.price - cost)} ${currency}`,
     };
   });
@@ -165,9 +166,9 @@ export async function bundle(input: {
       ok: false,
       currency,
       steps: [
-        { label: 'إجمالي التجزئة', value: Math.round(retailTotal) },
-        { label: `سعر الباقة بعد خصم ${Math.round(discount * 100)}٪`, value: bundlePrice },
-        { label: 'الهامش', value: Math.round(marginPct * 100), note: '٪' },
+        { label: 'إجمالي التجزئة', value: Math.round(retailTotal), unit: 'money' as const },
+        { label: `سعر الباقة بعد خصم ${Math.round(discount * 100)}٪`, value: bundlePrice, unit: 'money' as const },
+        { label: 'الهامش', value: Math.round(marginPct * 100), unit: 'pct' as const },
       ],
       warnings,
       rejectedReason: `الهامش بعد الخصم ${Math.round(marginPct * 100)}٪ أقل من الحد الآمن ${Math.round(MIN_MARGIN_PCT * 100)}٪.`,
@@ -179,9 +180,9 @@ export async function bundle(input: {
     ok: true,
     currency,
     steps: [
-      { label: 'إجمالي التجزئة', value: Math.round(retailTotal) },
-      { label: `سعر الباقة بعد خصم ${Math.round(discount * 100)}٪`, value: bundlePrice },
-      { label: 'الهامش', value: Math.round(marginPct * 100), note: '٪' },
+      { label: 'إجمالي التجزئة', value: Math.round(retailTotal), unit: 'money' as const },
+      { label: `سعر الباقة بعد خصم ${Math.round(discount * 100)}٪`, value: bundlePrice, unit: 'money' as const },
+      { label: 'الهامش', value: Math.round(marginPct * 100), unit: 'pct' as const },
     ],
     impact: {
       formulaId: 'bundle_margin',
@@ -249,10 +250,10 @@ export async function thresholdOffer(input: {
     ok,
     currency,
     steps: [
-      { label: 'متوسط الطلب الحالي', value: Math.round(currentAov) },
-      { label: 'حد الشحن المجاني المقترح', value: threshold },
-      { label: 'هامش الطلب عند الحد', value: Math.round(marginAtThreshold), note: `${Math.round(marginPct * 100)}٪` },
-      { label: 'تكلفة الشحن للطلب', value: Math.round(avgShippingCost) },
+      { label: 'متوسط الطلب الحالي', value: Math.round(currentAov), unit: 'money' as const },
+      { label: 'حد الشحن المجاني المقترح', value: threshold, unit: 'money' as const },
+      { label: 'هامش الطلب عند الحد', value: Math.round(marginAtThreshold), unit: 'money' as const, note: `هامش ${Math.round(marginPct * 100)}٪` },
+      { label: 'تكلفة الشحن للطلب', value: Math.round(avgShippingCost), unit: 'money' as const },
     ],
     impact: ok
       ? {

@@ -493,45 +493,56 @@ export async function computeMetrics(input: MetricsInput): Promise<MetricsResult
   }
 
   // ---- shipping ----
-  facts['m_shipping_cost'] = fact({
-    id: 'm_shipping_cost',
-    label: 'تكلفة الشحن',
-    value: round(economics.shippingCost),
-    unit,
-    coverage: economics.realizedOrders > 0 ? 1 : 0,
-    inputs: [`orders:${economics.realizedOrders}`],
-    source: 'orders',
-  });
-  facts['m_shipping_charged'] = fact({
-    id: 'm_shipping_charged',
-    label: 'شحن محصّل من العملاء',
-    value: round(economics.shippingCharged),
-    unit,
-    coverage: economics.realizedOrders > 0 ? 1 : 0,
-    inputs: [`orders:${economics.realizedOrders}`],
-    source: 'orders',
-  });
-  facts['m_shipping_leak'] = fact({
-    id: 'm_shipping_leak',
-    label: 'عجز الشحن',
-    value: round(economics.shippingCost - economics.shippingCharged),
-    unit,
-    coverage: economics.realizedOrders > 0 ? 1 : 0,
-    inputs: ['m_shipping_cost', 'm_shipping_charged'],
-    source: 'orders',
-  });
-  facts['m_shipping_share'] = fact({
-    id: 'm_shipping_share',
-    label: 'نسبة الشحن من الإيراد',
-    value:
-      economics.realizedRevenue > 0
-        ? round(economics.shippingCost / economics.realizedRevenue, 4)
-        : null,
-    unit: 'pct',
-    coverage: economics.realizedOrders > 0 ? 1 : 0,
-    inputs: ['m_shipping_cost', 'm_revenue'],
-    source: 'orders',
-  });
+  // Shipping is recorded per order, so with no orders in the period there is
+  // nothing to measure: a zero here would be an invented number, not a fact.
+  const shippingCoverage = economics.totalOrders > 0 ? 1 : 0;
+  if (economics.totalOrders === 0) {
+    const reason = 'مفيش طلبات في الفترة — تكلفة الشحن بتتحسب من الطلبات.';
+    facts['m_shipping_cost'] = unavailable('m_shipping_cost', 'تكلفة الشحن', unit, reason);
+    facts['m_shipping_charged'] = unavailable('m_shipping_charged', 'شحن محصّل من العملاء', unit, reason);
+    facts['m_shipping_leak'] = unavailable('m_shipping_leak', 'عجز الشحن', unit, reason);
+    facts['m_shipping_share'] = unavailable('m_shipping_share', 'نسبة الشحن من الإيراد', 'pct', reason);
+  } else {
+    facts['m_shipping_cost'] = fact({
+      id: 'm_shipping_cost',
+      label: 'تكلفة الشحن',
+      value: round(economics.shippingCost),
+      unit,
+      coverage: shippingCoverage,
+      inputs: [`orders:${economics.totalOrders}`],
+      source: 'orders',
+    });
+    facts['m_shipping_charged'] = fact({
+      id: 'm_shipping_charged',
+      label: 'شحن محصّل من العملاء',
+      value: round(economics.shippingCharged),
+      unit,
+      coverage: shippingCoverage,
+      inputs: [`orders:${economics.totalOrders}`],
+      source: 'orders',
+    });
+    facts['m_shipping_leak'] = fact({
+      id: 'm_shipping_leak',
+      label: 'عجز الشحن',
+      value: round(economics.shippingCost - economics.shippingCharged),
+      unit,
+      coverage: shippingCoverage,
+      inputs: ['m_shipping_cost', 'm_shipping_charged'],
+      source: 'orders',
+    });
+    facts['m_shipping_share'] = fact({
+      id: 'm_shipping_share',
+      label: 'نسبة الشحن من الإيراد',
+      value:
+        economics.realizedRevenue > 0
+          ? round(economics.shippingCost / economics.realizedRevenue, 4)
+          : null,
+      unit: 'pct',
+      coverage: shippingCoverage,
+      inputs: ['m_shipping_cost', 'm_revenue'],
+      source: 'orders',
+    });
+  }
 
   // ---- COD refusal ----
   if (economics.codOrders === 0) {

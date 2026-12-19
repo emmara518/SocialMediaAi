@@ -76,10 +76,16 @@ function assumptionsFor(findings: Finding[]): AssumptionLine[] {
 
 /** What we could not measure, phrased as a question the merchant can act on. */
 function buildUnknowns(facts: Record<string, MetricFact>): string[] {
+  const seen = new Set<string>();
   const unknowns: string[] = [];
   for (const fact of Object.values(facts)) {
     if (!fact.available && fact.unavailableReason) {
-      unknowns.push(`${fact.label}: ${fact.unavailableReason}`);
+      const line = `${fact.label}: ${fact.unavailableReason}`;
+      // Two facts can share a label and a reason (amount and percentage of the
+      // same margin); the merchant should read it once.
+      if (seen.has(line)) continue;
+      seen.add(line);
+      unknowns.push(line);
     }
   }
   return unknowns.slice(0, MAX_UNKNOWNS);

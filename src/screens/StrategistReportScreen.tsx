@@ -49,6 +49,43 @@ const SEVERITY_LABEL: Record<string, string> = {
   low: 'أولوية منخفضة',
 };
 
+function formatStepValue(step: { value: number; unit: 'money' | 'pct' }, currency: string): string {
+  const money = currency === 'SAR' ? 'ر.س' : 'ج.م';
+  const formatted = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(step.value);
+  return step.unit === 'pct' ? `${formatted}%` : `${formatted} ${money}`;
+}
+
+function StepList({
+  steps,
+  currency,
+}: {
+  steps: Array<{ label: string; value: number; unit: 'money' | 'pct'; note?: string }>;
+  currency: string;
+}) {
+  return (
+    <div className="mt-2 space-y-1">
+      {steps.map((step) => (
+        <div key={step.label}>
+          <div className="flex items-center justify-between gap-2 text-[12px]">
+            <span className="text-[#524C63] font-bold">{step.label}</span>
+            <span className="text-[#1A1625] font-extrabold" dir="ltr">
+              {formatStepValue(step, currency)}
+            </span>
+          </div>
+          {step.note && (
+            <p className="text-[10px] text-[#9A93AA] leading-snug">{arabicCurrency(step.note)}</p>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function arabicCurrency(note?: string): string | undefined {
+  if (!note) return note;
+  return note.replace(/\bEGP\b/g, 'ج.م').replace(/\bSAR\b/g, 'ر.س');
+}
+
 function SectionTitle({
   icon: Icon,
   title,
@@ -201,7 +238,7 @@ export function StrategistReportScreen() {
               <SectionTitle
                 icon={HelpCircle}
                 title="اللي مش متأكد منه"
-                hint={`جودة البيانات ${report.dataQuality.score}٪ — اقرأ ده قبل الأرقام`}
+                hint={`جودة البيانات ${report.dataQuality.score}% — اقرأ ده قبل الأرقام`}
               />
               <ul className="space-y-1.5">
                 {(report.assumptions ?? []).map((assumption) => (
@@ -242,7 +279,8 @@ export function StrategistReportScreen() {
                       {formatFactValue(fact, market)}
                     </p>
                     <p className="text-[10px] text-[#9A93AA] mt-0.5">
-                      تغطية {Math.round(fact.coverage * 100)}٪
+                      تغطية{' '}
+                      <span dir="ltr">{Math.round(fact.coverage * 100)}%</span>
                     </p>
                   </div>
                 ))}
@@ -376,15 +414,8 @@ export function StrategistReportScreen() {
                   {busyTemplate === 'pricing_ladder' ? 'بيحسب…' : 'احسب سلم مزيل الدهون 4 لتر'}
                 </button>
                 {ladder && (
-                  <div className="mt-2 space-y-1">
-                    {ladder.steps.map((step) => (
-                      <div key={step.label} className="flex items-center justify-between text-[12px]">
-                        <span className="text-[#524C63] font-bold">{step.label}</span>
-                        <span className="text-[#1A1625] font-extrabold" dir="ltr">
-                          {step.value} {step.note ? `· ${step.note}` : ''}
-                        </span>
-                      </div>
-                    ))}
+                  <div>
+                    <StepList steps={ladder.steps} currency={ladder.currency} />
                     {ladder.rejectedReason && (
                       <p className="text-[11px] text-[#B91C1C] font-bold">{ladder.rejectedReason}</p>
                     )}
@@ -429,15 +460,8 @@ export function StrategistReportScreen() {
                   </button>
                 </div>
                 {bundleResult && (
-                  <div className="mt-2 space-y-1">
-                    {bundleResult.steps.map((step) => (
-                      <div key={step.label} className="flex items-center justify-between text-[12px]">
-                        <span className="text-[#524C63] font-bold">{step.label}</span>
-                        <span className="text-[#1A1625] font-extrabold" dir="ltr">
-                          {step.value} {step.note ?? ''}
-                        </span>
-                      </div>
-                    ))}
+                  <div>
+                    <StepList steps={bundleResult.steps} currency={bundleResult.currency} />
                     {bundleResult.rejectedReason && (
                       <p className="text-[11px] text-[#B91C1C] font-bold">{bundleResult.rejectedReason}</p>
                     )}
@@ -464,15 +488,8 @@ export function StrategistReportScreen() {
                   {busyTemplate === 'threshold_offer' ? 'بيحسب…' : 'احسب حد الشحن المجاني'}
                 </button>
                 {thresholdResult && (
-                  <div className="mt-2 space-y-1">
-                    {thresholdResult.steps.map((step) => (
-                      <div key={step.label} className="flex items-center justify-between text-[12px]">
-                        <span className="text-[#524C63] font-bold">{step.label}</span>
-                        <span className="text-[#1A1625] font-extrabold" dir="ltr">
-                          {step.value} {step.note ?? ''}
-                        </span>
-                      </div>
-                    ))}
+                  <div>
+                    <StepList steps={thresholdResult.steps} currency={thresholdResult.currency} />
                     {thresholdResult.rejectedReason && (
                       <p className="text-[11px] text-[#B91C1C] font-bold">{thresholdResult.rejectedReason}</p>
                     )}

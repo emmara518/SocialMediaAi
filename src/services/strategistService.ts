@@ -77,7 +77,7 @@ export interface StrategyResult {
   template: 'pricing_ladder' | 'bundle' | 'threshold_offer';
   ok: boolean;
   currency: string;
-  steps: Array<{ label: string; value: number; note?: string }>;
+  steps: Array<{ label: string; value: number; unit: 'money' | 'pct'; note?: string }>;
   impact?: { formulaId: string; value: number; unit: string; inputs: Record<string, number> };
   warnings: string[];
   rejectedReason?: string;
