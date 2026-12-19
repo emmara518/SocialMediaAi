@@ -38,6 +38,7 @@ import {
 } from './server/auth.ts';
 import { assertDatabaseReady, isDbConfigured } from './server/db.ts';
 import { createDataRouter } from './server/data.ts';
+import { createStrategistRouter } from './server/strategist/routes.ts';
 import { ingestIncomingMessage } from './server/inbox.ts';
 import { syncConnectionsFromSession } from './server/connections.ts';
 import { generateSalesReply } from './server/ai/salesReply.ts';
@@ -231,6 +232,9 @@ export async function createApp(): Promise<express.Express> {
 
   // ---------------- STORE DATA (products, conversations, orders, settings) ----------------
   app.use('/api', createDataRouter());
+
+  // ---------------- STRATEGIST v2 (deterministic reports, plans, metrics) ----------------
+  app.use('/api/strategist', createStrategistRouter());
 
   // ---------------- META OAUTH (FACEBOOK PAGES + INSTAGRAM + WHATSAPP) ----------------
   app.get('/api/auth/meta/url', async (_req: Request, res: Response) => {

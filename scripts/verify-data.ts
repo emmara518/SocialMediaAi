@@ -387,6 +387,79 @@ async function main(): Promise<void> {
     !gatedFindings.some((finding) => finding.ruleId === 'price_objection_dominant')
   );
 
+  console.log('strategist report, comparison and plan over HTTP');
+  const reportResponse = await call('POST', '/api/strategist/report', {
+    market: 'EG',
+    mode: 'market_analysis',
+  });
+  check('a report is generated', reportResponse.status === 200 && Boolean(reportResponse.json?.report?.reportId));
+  const report = reportResponse.json?.report;
+  check('the report is stored with an engine version', report?.engine?.rulesVersion === 'r1');
+  check('the report carries a facts hash', String(report?.engine?.factsHash).startsWith('sha256:'));
+
+  // Assumptions and data quality must be readable before any number.
+  const keys = Object.keys(report ?? {});
+  const assumptionsIndex = keys.indexOf('assumptions');
+  const factsIndex = keys.indexOf('facts');
+  check(
+    'assumptions appear before the facts in the report object',
+    assumptionsIndex >= 0 && factsIndex >= 0 && assumptionsIndex < factsIndex,
+    keys.join(',')
+  );
+  check('the report names what it cannot measure', Array.isArray(report?.unknowns) && report.unknowns.length > 0);
+  check(
+    'every finding has an action',
+    Array.isArray(report?.findings) && report.findings.every((finding: { action?: string }) => Boolean(finding.action))
+  );
+
+  const fetched = await call('GET', `/api/strategist/reports/${report.reportId}`);
+  check('a stored report can be read back', fetched.status === 200 && fetched.json?.report?.reportId === report.reportId);
+
+  const reportsList = await call('GET', '/api/strategist/reports?market=EG');
+  check('reports are listed for the market', reportsList.status === 200 && reportsList.json?.reports?.length >= 1);
+
+  const comparison = await call('GET', `/api/strategist/reports/${report.reportId}/compare`);
+  check('comparison returns per-fact deltas', comparison.status === 200 && Array.isArray(comparison.json?.previous));
+
+  const planResponse = await call('POST', '/api/strategist/plan', {
+    market: 'EG',
+    period: 'week',
+    reportId: report.reportId,
+  });
+  const plan = planResponse.json?.plan;
+  check('a weekly plan is generated', planResponse.status === 200 && Boolean(plan?.id));
+  check('the week starts on a Sunday', new Date(`${plan?.startsOn}T00:00:00Z`).getUTCDay() === 0, plan?.startsOn);
+  check(
+    'every objective has baseline, target, how to check and a deadline',
+    Array.isArray(plan?.objectives) &&
+      plan.objectives.length > 0 &&
+      plan.objectives.every(
+        (objective: { baseline?: unknown; target?: unknown; checkHow?: string; deadline?: string }) =>
+          objective.baseline && objective.target && objective.checkHow && objective.deadline
+      )
+  );
+  check('a weekly plan holds at most three objectives', (plan?.objectives?.length ?? 0) <= 3, String(plan?.objectives?.length));
+
+  const objectiveId = plan?.objectives?.[0]?.id;
+  const patched = await call('PATCH', `/api/strategist/plan/${plan?.id}/objectives/${objectiveId}`, {
+    status: 'done',
+    note: 'اتنفذ',
+  });
+  check(
+    'an objective can be marked done',
+    patched.status === 200 &&
+      patched.json?.plan?.objectives?.some((objective: { id: string; status: string }) => objective.id === objectiveId && objective.status === 'done')
+  );
+
+  const current = await call('GET', '/api/strategist/plan/current?market=EG');
+  check('the current plan is returned', current.status === 200 && Boolean(current.json?.plan?.id));
+
+  const metricsQuery = await call('POST', '/api/strategist/metrics', {
+    market: 'EG',
+    keys: ['m_revenue', 'm_gross_margin'],
+  });
+  check('the metrics endpoint filters by key', metricsQuery.status === 200 && metricsQuery.json?.facts?.length === 2);
+
   console.log('inbox loop');
   const { setGraphSender } = await import('../server/meta/graph.ts');
   const { setSalesReplyGenerator } = await import('../server/ai/salesReply.ts');
