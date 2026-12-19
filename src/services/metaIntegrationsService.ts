@@ -38,6 +38,8 @@ export interface MetaIntegrationsStatus {
   whatsappConnected: boolean;
   whatsappEnvConfigured: boolean;
   webhookVerifyConfigured: boolean;
+  /** A Meta session exists but its 60-day token window has passed. */
+  sessionExpired: boolean;
   pages: MetaPageItem[];
   groups: MetaGroupItem[];
   selectedPageId: string | null;

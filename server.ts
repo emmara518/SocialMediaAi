@@ -13,6 +13,7 @@ import {
   deleteMetaSession,
   getMetaSession,
   getRecordedWebhookEvents,
+  hasExpiredMetaSession,
   getRedirectUri,
   isAllowedRequestOrigin,
   recordWebhookEvent,
@@ -242,10 +243,10 @@ export async function createApp(): Promise<express.Express> {
     const appId = process.env['META_APP_ID'];
     const appSecret = process.env['META_APP_SECRET'];
     if (!appId || !appSecret) {
-      res.status(400).json({
-        error:
-          'بيانات تطبيق Meta غير مهيأة بعد. أضف META_APP_ID و META_APP_SECRET في Settings > Secrets.',
-      });
+      // The operator cannot act on env-var names, so the response says nothing
+      // technical; the missing configuration is logged for whoever runs the app.
+      console.warn('[meta-oauth] connect requested with no Meta app configured');
+      res.status(503).json({ error: 'الربط مش متاح دلوقتي.' });
       return;
     }
 
@@ -390,6 +391,7 @@ export async function createApp(): Promise<express.Express> {
         session?.selectedWhatsAppPhoneId ??
         whatsappNumbers[0]?.id ??
         (envWhatsappReady ? envWhatsappPhoneId : null),
+      sessionExpired: await hasExpiredMetaSession(sid),
       recentWebhookEvents: await getRecordedWebhookEvents(),
     });
   }));

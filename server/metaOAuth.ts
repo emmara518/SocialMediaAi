@@ -143,6 +143,20 @@ export async function getMetaSession(
   return { ...row.data, expiresAt: new Date(row.expires_at).getTime() };
 }
 
+/**
+ * True when a Meta session exists but has passed its expiry. getMetaSession
+ * hides expired rows, so without this an expired connection looks exactly like
+ * one that was never made, and the panel cannot tell the operator to reconnect.
+ */
+export async function hasExpiredMetaSession(sessionId: string | undefined): Promise<boolean> {
+  if (!sessionId) return false;
+  const row = await one<{ expired: boolean }>(
+    'select (expires_at <= now()) as expired from meta_sessions where id = $1',
+    [sessionId]
+  );
+  return Boolean(row?.expired);
+}
+
 export async function deleteMetaSession(sessionId: string | undefined): Promise<void> {
   if (!sessionId) return;
   await query('delete from meta_sessions where id = $1', [sessionId]);
@@ -226,16 +240,22 @@ export function renderOAuthCallbackHtml(
   success: boolean,
   errorMessage?: string
 ): string {
+  // The person on the other side of this window is the shop owner, not an
+  // engineer: Meta's own error text (English, sometimes an OAuth code) never
+  // reaches them. It is logged for whoever runs the app.
+  if (!success && errorMessage) {
+    console.warn('[meta-oauth] callback failed:', errorMessage);
+  }
   const payload = success
     ? { type: 'OAUTH_AUTH_SUCCESS' }
     : {
         type: 'OAUTH_AUTH_ERROR',
-        error: errorMessage || 'Meta authentication failed',
+        error: 'الربط مكتملش. جرّب تاني من الشاشة.',
       };
   const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
   const statusText = success
-    ? 'تم ربط حساب Meta بنجاح. سيتم إغلاق هذه النافذة تلقائياً.'
-    : 'تعذر إتمام ربط حساب Meta. يمكنك إغلاق هذه النافذة والمحاولة مرة أخرى.';
+    ? 'تم الربط. هتقفل النافذة لوحدها.'
+    : 'الربط مكتملش. اقفل النافذة وجرّب تاني.';
 
   return `<!doctype html>
 <html lang="ar" dir="rtl">

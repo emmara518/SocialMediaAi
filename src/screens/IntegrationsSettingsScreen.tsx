@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { MetaConnectCard } from '../components/MetaConnectCard';
 import {
   Menu,
   ShieldCheck,
@@ -46,6 +47,8 @@ export function IntegrationsSettingsScreen() {
   const [status, setStatus] = useState<MetaIntegrationsStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [connecting, setConnecting] = useState(false);
+  const [connectFailed, setConnectFailed] = useState(false);
+  const deadlineRef = useRef<number | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -99,6 +102,7 @@ export function IntegrationsSettingsScreen() {
       if (!popupRef.current || event.source !== popupRef.current) return;
 
       if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
+        window.clearTimeout(deadlineRef.current);
         stopPolling();
         popupRef.current = null;
         setConnecting(false);
@@ -106,6 +110,7 @@ export function IntegrationsSettingsScreen() {
         setSuccessNotice('تم ربط حساب Meta وجلب الصفحات والقنوات بنجاح.');
         loadStatus();
       } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
+        window.clearTimeout(deadlineRef.current);
         stopPolling();
         popupRef.current = null;
         setConnecting(false);
@@ -123,7 +128,18 @@ export function IntegrationsSettingsScreen() {
   const handleConnectMeta = async () => {
     setError(null);
     setSuccessNotice(null);
+    setConnectFailed(false);
     setConnecting(true);
+    // Meta can leave the popup open with nothing coming back. A wait with no
+    // end is a dead end, so the attempt expires and offers another try.
+    window.clearTimeout(deadlineRef.current);
+    deadlineRef.current = window.setTimeout(() => {
+      stopPolling();
+      popupRef.current?.close();
+      popupRef.current = null;
+      setConnecting(false);
+      setConnectFailed(true);
+    }, 30_000);
 
     try {
       const authUrl = await fetchMetaAuthorizeUrl();
@@ -300,59 +316,13 @@ export function IntegrationsSettingsScreen() {
           <LoadingSkeleton rows={4} />
         ) : (
           <>
-            {/* Meta Business OAuth Connection Hero Card */}
-            <section className="rounded-[22px] bg-gradient-to-l from-[#5B21B6] via-[#6D28D9] to-[#8B5CF6] p-5 text-white shadow-[var(--luster-shadow-hero)] space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-sm font-bold text-white/85">
-                    تكامل قنوات Meta الموحد
-                  </p>
-                  <h2 className="text-lg font-extrabold mt-0.5">
-                    فيسبوك · إنستجرام · واتساب
-                  </h2>
-                </div>
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-extrabold shrink-0 whitespace-nowrap ${
-                    status?.metaConnected
-                      ? 'bg-[#DCFCE7] text-[#15803D]'
-                      : 'bg-white/20 text-white'
-                  }`}
-                >
-                  {status?.metaConnected ? 'متصل عبر Meta' : 'غير متصل'}
-                </span>
-              </div>
-
-              <p className="text-sm text-white/95 leading-relaxed">
-                اربط حساب Meta Business لاستيراد صفحات وجروبات فيسبوك وحسابات
-                إنستجرام وأرقام واتساب الأعمال والرد على التعليقات والنشر من داخل
-                LUSTER.
-              </p>
-
-              {!status?.metaConnected ? (
-                <button
-                  type="button"
-                  onClick={handleConnectMeta}
-                  disabled={connecting}
-                  className="w-full min-h-[48px] rounded-[14px] bg-white text-[#5B21B6] text-base font-extrabold flex items-center justify-center gap-2 hover:bg-[#FAF8FF] active:scale-[0.98] transition-all"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  <span>
-                    {connecting
-                      ? 'جاري الفتح للربط...'
-                      : 'ربط حساب Meta (فيسبوك وانستجرام وواتساب)'}
-                  </span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleDisconnect}
-                  className="w-full min-h-[46px] rounded-[14px] bg-white/15 border border-white/30 text-white text-sm font-extrabold flex items-center justify-center gap-2 hover:bg-white/25 transition-colors"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>فصل حساب Meta</span>
-                </button>
-              )}
-            </section>
+            <MetaConnectCard
+              status={status}
+              connecting={connecting}
+              failed={connectFailed}
+              onConnect={handleConnectMeta}
+              onDisconnect={handleDisconnect}
+            />
 
             {/* Quick Shortcut to Comments & Publishing */}
             <button
@@ -426,64 +396,6 @@ export function IntegrationsSettingsScreen() {
                 <p className="text-sm text-[#6B6580] bg-[#FAF9FE] p-3.5 rounded-xl border border-[var(--luster-border)] leading-relaxed">
                   اضغط «ربط حساب Meta» أعلاه لمنح صلاحية صفحات فيسبوك واختيار صفحة
                   LUSTER الرسمية.
-                </p>
-              )}
-            </section>
-
-            {/* Facebook Groups Card */}
-            <section className="bg-white rounded-[20px] p-4 border border-[var(--luster-border)] shadow-[var(--luster-shadow-card)] space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-11 h-11 rounded-xl bg-[#EEF2FF] text-[#4F46E5] flex items-center justify-center shrink-0">
-                    <Users className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-extrabold text-[#1A1625]">
-                      جروبات فيسبوك المتاحة للنشر
-                    </h3>
-                    <p className="text-xs text-[#6B6580]">
-                      المجموعات التي يديرها حسابك لنشر العروض
-                    </p>
-                  </div>
-                </div>
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
-                    status && status.groups && status.groups.length > 0
-                      ? 'bg-[#DCFCE7] text-[#15803D]'
-                      : 'bg-[#F3F4F6] text-[#6B7280]'
-                  }`}
-                >
-                  {status && status.groups && status.groups.length > 0
-                    ? `${status.groups.length} جروب`
-                    : 'غير متاح'}
-                </span>
-              </div>
-
-              {status && status.groups && status.groups.length > 0 ? (
-                <div className="space-y-2">
-                  {status.groups.map((grp) => (
-                    <div
-                      key={grp.id}
-                      className="p-3 rounded-xl bg-[#FAF9FE] border border-[var(--luster-border)] flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-extrabold text-[#1A1625] truncate">
-                          {grp.name}
-                        </p>
-                        <p dir="ltr" className="text-xs text-[#6B6580]">
-                          ID: {grp.id}
-                        </p>
-                      </div>
-                      <span className="px-2.5 py-1 rounded-full bg-[#EDE9FE] text-[#5B21B6] text-xs font-bold whitespace-nowrap">
-                        {grp.administrator ? 'مسؤول' : grp.privacy || 'جروب'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-[#6B6580] bg-[#FAF9FE] p-3.5 rounded-xl border border-[var(--luster-border)] leading-relaxed">
-                  عند ربط Meta مع صلاحيات الجروبات ستظهر الجروبات المدارة هنا
-                  تلقائياً، كما يمكنك إضافة معرّف أي جروب يدوياً من شاشة النشر.
                 </p>
               )}
             </section>
@@ -584,141 +496,9 @@ export function IntegrationsSettingsScreen() {
                 </div>
               ) : (
                 <p className="text-sm text-[#6B6580] bg-[#FAF9FE] p-3.5 rounded-xl border border-[var(--luster-border)] leading-relaxed">
-                  اربط حساب Meta OAuth أو أضف WHATSAPP_PHONE_NUMBER_ID و
-                  WHATSAPP_ACCESS_TOKEN في إعدادات الأسرار لتفعيل الإرسال الفوري.
+                  الواتساب هيتفعّل تلقائيًا بعد الربط.
                 </p>
               )}
-            </section>
-
-            {/* Outbound Channel Test Sender */}
-            {(status?.metaConnected || status?.whatsappConnected) && (
-              <section className="bg-white rounded-[20px] p-4 border border-[var(--luster-border)] shadow-[var(--luster-shadow-card)] space-y-3">
-                <h3 className="text-base font-extrabold text-[#1A1625] flex items-center gap-1.5">
-                  <Send className="w-4 h-4 text-[#6D28D9]" />
-                  <span>إرسال رسالة تجريبية عبر القناة</span>
-                </h3>
-                <form
-                  onSubmit={handleSubmit(onTestMessageSubmit)}
-                  className="space-y-3"
-                >
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      {...register('channel')}
-                      className="h-11 rounded-xl border border-[var(--luster-border-strong)] px-3 text-sm font-bold bg-white"
-                    >
-                      <option value="whatsapp">واتساب</option>
-                      <option value="facebook">صفحة فيسبوك</option>
-                      <option value="instagram">إنستجرام</option>
-                    </select>
-                    <input
-                      type="text"
-                      dir="ltr"
-                      {...register('recipientId')}
-                      placeholder="201001234567 / PSID"
-                      className="h-11 rounded-xl border border-[var(--luster-border-strong)] px-3 text-sm"
-                    />
-                  </div>
-                  {errors.recipientId && (
-                    <p className="text-sm text-[#DC2626]">
-                      {errors.recipientId.message}
-                    </p>
-                  )}
-
-                  <input
-                    type="text"
-                    {...register('message')}
-                    placeholder="نص الرسالة التجريبية..."
-                    className="w-full h-11 rounded-xl border border-[var(--luster-border-strong)] px-3 text-sm"
-                  />
-                  {errors.message && (
-                    <p className="text-sm text-[#DC2626]">
-                      {errors.message.message}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={sendingTest}
-                    className="w-full min-h-[46px] rounded-xl bg-[#6D28D9] text-white text-sm font-extrabold hover:bg-[#5B21B6]"
-                  >
-                    {sendingTest ? 'جاري الإرسال...' : 'إرسال الرسالة الآن'}
-                  </button>
-                </form>
-              </section>
-            )}
-
-            {/* Developer Endpoints for Meta App Dashboard */}
-            <section className="bg-white rounded-[20px] p-4 border border-[var(--luster-border)] shadow-[var(--luster-shadow-card)] space-y-3">
-              <div className="flex items-center gap-2">
-                <Link2 className="w-4 h-4 text-[#6D28D9]" />
-                <h3 className="text-base font-extrabold text-[#1A1625]">
-                  روابط الربط في لوحة مطوري Meta
-                </h3>
-              </div>
-
-              <div className="space-y-2.5">
-                <div className="p-3 rounded-xl bg-[#FAF9FE] border border-[var(--luster-border)] space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#5B556B]">
-                      OAuth Redirect URI
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy('callback', callbackUrl)}
-                      className="text-xs font-bold text-[#6D28D9] inline-flex items-center gap-1"
-                    >
-                      {copiedField === 'callback' ? (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          <span>تم النسخ</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>نسخ</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <p
-                    dir="ltr"
-                    className="text-xs font-mono text-[#1A1625] break-all"
-                  >
-                    {callbackUrl}
-                  </p>
-                </div>
-
-                <div className="p-3 rounded-xl bg-[#FAF9FE] border border-[var(--luster-border)] space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#5B556B]">
-                      Meta Webhook URL (FB / IG / WA)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy('webhook', webhookUrl)}
-                      className="text-xs font-bold text-[#6D28D9] inline-flex items-center gap-1"
-                    >
-                      {copiedField === 'webhook' ? (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          <span>تم النسخ</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>نسخ</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <p
-                    dir="ltr"
-                    className="text-xs font-mono text-[#1A1625] break-all"
-                  >
-                    {webhookUrl}
-                  </p>
-                </div>
-              </div>
             </section>
 
             {/* Live Incoming Webhook Events */}
@@ -726,7 +506,7 @@ export function IntegrationsSettingsScreen() {
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-extrabold text-[#1A1625] flex items-center gap-1.5">
                   <Radio className="w-4 h-4 text-[#6D28D9]" />
-                  <span>الرسائل الواردة عبر Webhook</span>
+                  <span>آخر الرسائل الواردة</span>
                 </h3>
                 <button
                   type="button"
@@ -762,7 +542,7 @@ export function IntegrationsSettingsScreen() {
                 </div>
               ) : (
                 <p className="text-sm text-[#6B6580] leading-relaxed">
-                  لم تصل رسائل حية عبر Webhook بعد. عند تفعيل Webhook في Meta
+                  لسه مفيش رسائل واصلة. أول ما حد يبعتلك هتظهر هنا
                   ستظهر الرسائل الواردة هنا فوراً.
                 </p>
               )}
