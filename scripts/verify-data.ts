@@ -99,6 +99,38 @@ async function main(): Promise<void> {
   const admin = users.rows[0];
   if (!admin) throw new Error('admin user was not created');
 
+  // Boot must never rotate an existing password: a redeploy would otherwise
+  // silently lock out whoever holds the panel login.
+  const beforeBoot = await query<{ password_hash: string }>('select password_hash from users where email = $1', ['admin@luster.test']);
+  const originalPassword = process.env['ADMIN_PASSWORD'];
+  process.env['ADMIN_PASSWORD'] = 'a-different-password-entirely';
+  await auth.ensureAdminUser();
+  const afterBoot = await query<{ password_hash: string }>('select password_hash from users where email = $1', ['admin@luster.test']);
+  check(
+    'a boot with a different ADMIN_PASSWORD leaves the stored password alone',
+    beforeBoot.rows[0]?.password_hash === afterBoot.rows[0]?.password_hash
+  );
+  check(
+    'the original password still verifies after that boot',
+    await auth.verifyPassword('a-long-admin-password', afterBoot.rows[0]?.password_hash ?? '')
+  );
+  process.env['ADMIN_PASSWORD'] = originalPassword;
+
+  await auth.setAdminPassword('admin@luster.test', 'explicitly-changed-password');
+  const afterExplicit = await query<{ password_hash: string }>('select password_hash from users where email = $1', ['admin@luster.test']);
+  check(
+    'the explicit command changes the password',
+    await auth.verifyPassword('explicitly-changed-password', afterExplicit.rows[0]?.password_hash ?? '')
+  );
+  await auth.setAdminPassword('admin@luster.test', 'a-long-admin-password');
+  let unknownAdminRefused = false;
+  try {
+    await auth.setAdminPassword('nobody@luster.test', 'a-long-admin-password');
+  } catch {
+    unknownAdminRefused = true;
+  }
+  check('the explicit command refuses an unknown admin', unknownAdminRefused);
+
   const session = await auth.createAuthSession(admin.id);
   check('session resolves to the user', (await auth.getSessionUser(session.token))?.email === admin.email);
   check('unknown token rejected', (await auth.getSessionUser('nope')) === null);

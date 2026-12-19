@@ -90,15 +90,14 @@ export async function ensureAdminUser(): Promise<void> {
     throw new Error('WEAK_ADMIN_PASSWORD: ADMIN_PASSWORD must be at least 10 characters.');
   }
 
-  // Skip the write when the stored hash already matches the configured
-  // password, so a cold start does not rewrite the row every time.
+  // Bootstrap only: an existing admin row is never rewritten on boot. Changing
+  // the password is an explicit command (scripts/set-admin-password.ts), so a
+  // deploy can never rotate a password out from under whoever holds it.
   const existing = await one<{ password_hash: string }>(
     'select password_hash from users where email = $1',
     [email]
   );
-  if (existing && (await verifyPassword(password, existing.password_hash))) {
-    return;
-  }
+  if (existing) return;
 
   const passwordHash = await hashPassword(password);
   const id = `user-${sha256Hex(email).slice(0, 16)}`;
@@ -108,6 +107,22 @@ export async function ensureAdminUser(): Promise<void> {
      on conflict (email) do update set password_hash = excluded.password_hash`,
     [id, email, passwordHash]
   );
+}
+
+/** Explicit password change. The only path that rewrites an admin password. */
+export async function setAdminPassword(email: string, password: string): Promise<void> {
+  const normalized = email.trim().toLowerCase();
+  if (password.length < 10) {
+    throw new Error('WEAK_ADMIN_PASSWORD: password must be at least 10 characters.');
+  }
+  const passwordHash = await hashPassword(password);
+  const result = await query(
+    'update users set password_hash = $1 where email = $2',
+    [passwordHash, normalized]
+  );
+  if (result.rowCount === 0) {
+    throw new Error(`NO_SUCH_ADMIN: no user row for ${normalized}.`);
+  }
 }
 
 export async function createAuthSession(

@@ -65,7 +65,7 @@ async function shoot(width, height, name) {
   await page.screenshot({ path: `/downloads/strategist-${name}-top.png` });
 
   // Exercise the three templates so the sections show their arithmetic.
-  for (const label of ['احسب سلم', 'احسب الباقة', 'احسب حد الشحن']) {
+  for (const label of ['احسب السلم', 'احسب الباقة', 'احسب حد الشحن']) {
     await page.evaluate((needle) => {
       const button = Array.from(document.querySelectorAll('button')).find((node) =>
         (node.textContent || '').includes(needle)

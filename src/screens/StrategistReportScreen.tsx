@@ -109,7 +109,7 @@ function SectionTitle({
 }
 
 export function StrategistReportScreen() {
-  const { setDrawerOpen } = useLuster();
+  const { setDrawerOpen, products } = useLuster();
   const [market, setMarket] = useState<MarketCode>('EG');
   const [report, setReport] = useState<StrategistReport | null>(null);
   const [plan, setPlan] = useState<StrategistPlan | null>(null);
@@ -120,6 +120,8 @@ export function StrategistReportScreen() {
   const [bundleResult, setBundleResult] = useState<StrategyResult | null>(null);
   const [thresholdResult, setThresholdResult] = useState<StrategyResult | null>(null);
   const [bundleDiscount, setBundleDiscount] = useState('10');
+  const [ladderProductId, setLadderProductId] = useState<string>('');
+  const [ladderSize, setLadderSize] = useState<string>('');
   const [busyTemplate, setBusyTemplate] = useState<string | null>(null);
 
   const load = useCallback(
@@ -171,12 +173,16 @@ export function StrategistReportScreen() {
     }
   };
 
+  const ladderProduct = products.find((product) => product.id === ladderProductId) ?? products[0];
+  const ladderSizes = ladderProduct?.sizes ?? [];
+  const activeSize = ladderSizes.includes(ladderSize) ? ladderSize : ladderSizes[0] ?? '';
+
   const visibleFacts = (report?.facts ?? []).filter(
     (fact) => fact.available && fact.id !== 'm_data_quality'
   );
 
   return (
-    <div className="pb-32 min-h-dvh bg-[#F7F6FC]">
+    <div className="pb-[140px] min-h-dvh bg-[#F7F6FC]">
       <header className="sticky top-0 z-20 bg-[#F7F6FC]/95 backdrop-blur-md px-4 py-3 flex items-center justify-between border-b border-[var(--luster-border)]/70">
         <button
           type="button"
@@ -400,18 +406,51 @@ export function StrategistReportScreen() {
                   <p className="text-[13px] font-extrabold text-[#1A1625]">سلم الأسعار</p>
                   <Calculator className="w-4 h-4 text-[#7C7591]" />
                 </div>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <select
+                    value={ladderProduct?.id ?? ''}
+                    onChange={(event) => {
+                      setLadderProductId(event.target.value);
+                      setLadderSize('');
+                      setLadder(null);
+                    }}
+                    aria-label="المنتج"
+                    className="h-10 rounded-xl bg-[#FAF9FE] border border-[#DDD6FE] px-2 text-[12px] font-bold text-[#3F3A50]"
+                  >
+                    {products.map((product) => (
+                      <option key={product.id} value={product.id}>
+                        {product.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={activeSize}
+                    onChange={(event) => {
+                      setLadderSize(event.target.value);
+                      setLadder(null);
+                    }}
+                    aria-label="الحجم"
+                    className="h-10 rounded-xl bg-[#FAF9FE] border border-[#DDD6FE] px-2 text-[12px] font-bold text-[#3F3A50]"
+                  >
+                    {ladderSizes.map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <button
                   type="button"
-                  disabled={busyTemplate === 'pricing_ladder'}
+                  disabled={busyTemplate === 'pricing_ladder' || !ladderProduct || !activeSize}
                   onClick={() =>
                     void runTemplate('pricing_ladder', {
-                      productId: 'prod-degreaser',
-                      size: '4 لتر',
+                      productId: ladderProduct?.id,
+                      size: activeSize,
                     })
                   }
                   className="mt-2 w-full h-10 rounded-xl bg-[#F5F3FF] text-[#5B21B6] text-xs font-extrabold disabled:opacity-60"
                 >
-                  {busyTemplate === 'pricing_ladder' ? 'بيحسب…' : 'احسب سلم مزيل الدهون 4 لتر'}
+                  {busyTemplate === 'pricing_ladder' ? 'بيحسب…' : 'احسب السلم'}
                 </button>
                 {ladder && (
                   <div>

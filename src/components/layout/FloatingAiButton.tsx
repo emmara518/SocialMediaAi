@@ -8,6 +8,7 @@ export function FloatingAiButton() {
   // Hide on the AI Strategist screen itself, or inside focused chat/detail bottom-action screens, or when drawer is open
   const hiddenScreens = [
     'ai_strategist',
+    'strategist_report',
     'conversation_detail',
     'order_detail',
   ];
@@ -17,7 +18,7 @@ export function FloatingAiButton() {
   }
 
   return (
-    <div className="fixed bottom-[82px] left-1/2 -translate-x-1/2 w-full max-w-[430px] pointer-events-none z-25 px-4 flex justify-end">
+    <div className="fixed bottom-[92px] left-1/2 -translate-x-1/2 w-full max-w-[430px] pointer-events-none z-25 px-4 flex justify-end">
       <button
         type="button"
         onClick={() => navigate({ screen: 'ai_strategist' })}
