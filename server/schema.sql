@@ -76,6 +76,9 @@ create unique index if not exists messages_external_key
   on messages (external_message_id)
   where external_message_id is not null;
 
+-- Added with the data API: product/quote cards attached to a chat message.
+alter table messages add column if not exists attachment jsonb;
+
 create table if not exists orders (
   id text primary key,
   status text not null check (status in ('pending_approval', 'changes_requested', 'approved', 'rejected')),

@@ -7,24 +7,56 @@
 - **الواجهة:** React 19 + Vite + Tailwind 4 + lucide + react-hook-form
 - **الخادم:** Express 4 في `server.ts` (يخدم الـAPI، وفي الإنتاج يخدم `dist/` أيضاً)
 - **الذكاء الاصطناعي:** `@google/genai` — موديل `gemini-4-hydrogen`
+- **قاعدة البيانات:** Postgres (Supabase) عبر `pg` — المخطط في `server/schema.sql`
 
 ## التشغيل
 
 ```bash
 npm install
 cp .env.example .env      # ثم املأ القيم
+npm run db:migrate        # ينشئ الجداول
+npm run db:seed           # بيانات تجريبية من src/data/mockRepository.ts (اختياري، مرة واحدة)
 npm run dev               # http://localhost:3000
 ```
 
 `npm run build` ينتج `dist/`، و`npm start` يشغّل الخادم على `dist/` في وضع الإنتاج.
-`npm run typecheck` يفحص الأنواع.
 
 ## متغيرات البيئة
 
-| المتغير | الغرض |
-| --- | --- |
-| `GEMINI_API_KEY` | كل مسارات الذكاء الاصطناعي |
-| `APP_URL` | أصل الموقع العام — يُستخدم في redirect الـOAuth وفي فحص الـOrigin |
-| `META_APP_ID` + `META_APP_SECRET` | OAuth ميتا وتحقّق توقيع الويب هوك |
-| `META_WEBHOOK_VERIFY_TOKEN` | تحقق اشتراك الويب هوك |
-| `WHATSAPP_PHONE_NUMBER_ID` + `WHATSAPP_ACCESS_TOKEN` | واتساب Cloud API بدون OAuth |
+| المتغير | إلزامي | الغرض |
+| --- | --- | --- |
+| `DATABASE_URL` | نعم | اتصال Postgres. أضف `sslmode=require` لـSupabase |
+| `APP_URL` | نعم | أصل الموقع العام. يُستخدم في redirect الـOAuth وفي فحص الـOrigin، ولازم يطابق الدومين بالحرف |
+| `ADMIN_EMAIL` + `ADMIN_PASSWORD` | نعم | حساب الإدارة الوحيد؛ يُنشأ أو تُحدَّث كلمة مروره عند الإقلاع (10 أحرف على الأقل) |
+| `GEMINI_API_KEY` | نعم | كل مسارات الذكاء الاصطناعي |
+| `META_APP_ID` + `META_APP_SECRET` | للربط | OAuth ميتا وتحقّق توقيع الويب هوك |
+| `META_WEBHOOK_VERIFY_TOKEN` | للويب هوك | تحقق اشتراك الويب هوك |
+| `WHATSAPP_PHONE_NUMBER_ID` + `WHATSAPP_ACCESS_TOKEN` | اختياري | واتساب Cloud API بدون OAuth |
+
+الخادم لا يقلع بدون `DATABASE_URL`: كل الحالة في Postgres، لا توجد حالة في ذاكرة العملية.
+
+## كيف تقرأ الواجهة البيانات
+
+`src/services/lusterStore.tsx` هو نقطة واحدة: يملأ نفسه من `GET /api/bootstrap`، وكل إجراء يكتب عبر `src/services/apiClient.ts`. الكتابة تُطبَّق محلياً أولاً لتبقى الواجهة سريعة، ثم تُستبدل بردّ الخادم. `src/data/mockRepository.ts` بقي للـseed فقط.
+
+## التحقق
+
+```bash
+npm run typecheck
+npm run db:verify   # يشغّل المخطط والتطبيق كامل على Postgres داخل WASM (pglite) — لا يحتاج قاعدة حقيقية
+```
+
+`db:verify` يغطي: المخطط، الـauth، ثبات الجلسة على نسخة خادم تانية، مسارات البيانات، ورفض الويب هوك غير الموقّع.
+
+## النشر على Vercel
+
+- `api/index.ts` يصدّر تطبيق Express، و`vercel.json` يوجّه `/api/*` و`/auth/callback` إلى الدالة والباقي إلى `dist/`.
+- `APP_URL` = الدومين العام بالحرف، وإلا كل الطلبات المعدِّلة تُرفض بفحص الـOrigin.
+- عنوان الويب هوك في لوحة ميتا: `https://<domain>/api/webhooks/meta`
+- عنوان العودة في OAuth: `https://<domain>/auth/callback`
+
+## الأمان
+
+- كل `/api/*` محمي بجلسة إدارة، ما عدا `/api/webhooks/meta` و`/api/login`.
+- توقيع الويب هوك إلزامي: بدون `META_APP_SECRET` تُرفض كل الأحداث (fail-closed).
+- جلسات ميتا وأكواد OAuth وأحداث الويب هوك في Postgres، فلا تفقدها إعادة التشغيل ولا تفرّق بين النسخ.

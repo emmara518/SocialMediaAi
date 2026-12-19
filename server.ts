@@ -38,6 +38,7 @@ import {
   requireAuth,
 } from './server/auth.ts';
 import { assertDatabaseReady, isDbConfigured } from './server/db.ts';
+import { createDataRouter } from './server/data.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -271,6 +272,9 @@ export async function createApp(): Promise<express.Express> {
     }
     await requireAuth(req, res, next);
   });
+
+  // ---------------- STORE DATA (products, conversations, orders, settings) ----------------
+  app.use('/api', createDataRouter());
 
   // ---------------- META OAUTH (FACEBOOK PAGES + INSTAGRAM + WHATSAPP) ----------------
   app.get('/api/auth/meta/url', async (_req: Request, res: Response) => {

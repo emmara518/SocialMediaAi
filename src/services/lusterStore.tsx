@@ -1,18 +1,8 @@
-import React, { createContext, useContext, useState } from 'react';
-import {
-  MOCK_ACTIVITIES,
-  MOCK_CONVERSATIONS,
-  MOCK_CUSTOMERS,
-  MOCK_KNOWLEDGE_BASE,
-  MOCK_NOTIFICATIONS,
-  MOCK_ORDERS,
-  MOCK_PRICE_MATRICES,
-  MOCK_PRODUCTS,
-  MOCK_SETTINGS,
-} from '../data/mockRepository';
-import {
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type {
   ActiveRoute,
   ActivityItem,
+  BootstrapPayload,
   ChatAttachment,
   Conversation,
   CustomerProfile,
@@ -27,6 +17,17 @@ import {
   SavedAiInsight,
 } from '../types/luster';
 import { requestRealAiSalesReply } from './aiSalesService';
+import { decorateConversation } from './avatar';
+import { dataApi } from './apiClient';
+
+/**
+ * The panel's single store.
+ *
+ * It used to hold the demo repository in React state, so nothing survived a
+ * reload. It now mirrors the server: one bootstrap call fills it, and every
+ * action writes through the data API. Writes are applied locally first so the
+ * UI stays instant, then reconciled with the server's answer.
+ */
 
 interface LusterContextValue {
   route: ActiveRoute;
@@ -113,6 +114,25 @@ interface LusterContextValue {
   deleteSavedAiInsight: (id: string) => void;
 }
 
+const DEFAULT_SETTINGS: IntegrationSettings = {
+  whatsappConnected: false,
+  aiAutoReplyEnabled: true,
+  requireOwnerApproval: true,
+  escalationKeywords: [],
+};
+
+const EMPTY_SNAPSHOT: BootstrapPayload = {
+  conversations: [],
+  orders: [],
+  products: [],
+  priceMatrices: [],
+  notifications: [],
+  activities: [],
+  knowledgeBase: [],
+  customers: [],
+  settings: DEFAULT_SETTINGS,
+};
+
 const LusterContext = createContext<LusterContextValue | null>(null);
 
 function nowFormattedTime(): string {
@@ -122,21 +142,19 @@ function nowFormattedTime(): string {
   return `${hh}:${mm}`;
 }
 
+function withDecoratedConversations(snapshot: BootstrapPayload): BootstrapPayload {
+  return {
+    ...snapshot,
+    conversations: snapshot.conversations.map(decorateConversation),
+  };
+}
+
 export function LusterProvider({ children }: { children: React.ReactNode }) {
   const [history, setHistory] = useState<ActiveRoute[]>([{ screen: 'dashboard' }]);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const [conversations, setConversations] = useState<Conversation[]>(MOCK_CONVERSATIONS);
-  const [orders, setOrders] = useState<Order[]>(MOCK_ORDERS);
-  const [products, setProducts] = useState<Product[]>(MOCK_PRODUCTS);
-  const [priceMatrices, setPriceMatrices] = useState<ProductPriceMatrix[]>(MOCK_PRICE_MATRICES);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(MOCK_NOTIFICATIONS);
-  const [activities, setActivities] = useState<ActivityItem[]>(MOCK_ACTIVITIES);
-  const [knowledgeBase, setKnowledgeBase] = useState<KnowledgeEntry[]>(MOCK_KNOWLEDGE_BASE);
-  const [customers] = useState<CustomerProfile[]>(MOCK_CUSTOMERS);
-  const [settings, setSettings] = useState<IntegrationSettings>(MOCK_SETTINGS);
+  const [data, setData] = useState<BootstrapPayload>(EMPTY_SNAPSHOT);
   const [aiTypingConversationId, setAiTypingConversationId] = useState<string | null>(null);
   const [aiChatError, setAiChatError] = useState<string | null>(null);
   const [savedAiInsights, setSavedAiInsights] = useState<SavedAiInsight[]>(() => {
@@ -149,7 +167,75 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
     return [];
   });
 
-  const route = history[history.length - 1];
+  const {
+    conversations,
+    orders,
+    products,
+    priceMatrices,
+    notifications,
+    activities,
+    knowledgeBase,
+    customers,
+    settings,
+  } = data;
+
+  const route = history[history.length - 1] ?? { screen: 'dashboard' };
+
+  const refresh = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const snapshot = await dataApi.bootstrap();
+      setData(withDecoratedConversations(snapshot));
+      setErrorMessage(null);
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'تعذر تحميل بيانات المتجر.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const replaceConversation = useCallback((conversation: Conversation) => {
+    setData((prev) => ({
+      ...prev,
+      conversations: prev.conversations.map((item) =>
+        item.id === conversation.id ? decorateConversation(conversation) : item
+      ),
+    }));
+  }, []);
+
+  const pushActivity = useCallback(
+    (activity: Omit<ActivityItem, 'id'>) => {
+      setData((prev) => ({
+        ...prev,
+        activities: [
+          { id: `act-${Date.now()}`, ...activity },
+          ...prev.activities.slice(0, 14),
+        ],
+      }));
+    },
+    []
+  );
+
+  /** Runs a server write; on failure it reloads the truth and surfaces the error. */
+  const runWrite = useCallback(
+    (label: string, run: () => Promise<void>) => {
+      void run().catch(async (err: unknown) => {
+        setErrorMessage(
+          err instanceof Error
+            ? `${label}: ${err.message}`
+            : `${label}: تعذر إتمام الطلب.`
+        );
+        await refresh();
+      });
+    },
+    [refresh]
+  );
 
   const navigate = (next: ActiveRoute) => {
     setDrawerOpen(false);
@@ -163,68 +249,65 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
   const clearError = () => setErrorMessage(null);
 
   const triggerSync = () => {
-    setIsLoading(true);
-    setErrorMessage(null);
-    window.setTimeout(() => {
-      setIsLoading(false);
-    }, 550);
-  };
-
-  const pushActivity = (activity: Omit<ActivityItem, 'id'>) => {
-    setActivities((prev) => [
-      { id: `act-${Date.now()}`, ...activity },
-      ...prev.slice(0, 14),
-    ]);
+    void refresh();
   };
 
   const markConversationRead = (conversationId: string) => {
-    setConversations((prev) =>
-      prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
-    );
+    setData((prev) => ({
+      ...prev,
+      conversations: prev.conversations.map((c) =>
+        c.id === conversationId ? { ...c, unreadCount: 0 } : c
+      ),
+    }));
+    runWrite('تعذر تعليم المحادثة كمقروءة', async () => {
+      const { conversation } = await dataApi.markConversationRead(conversationId);
+      replaceConversation(conversation);
+    });
   };
 
   const takeOverConversation = (conversationId: string) => {
     const conv = conversations.find((c) => c.id === conversationId);
     if (!conv) return;
-    setConversations((prev) =>
-      prev.map((c) =>
+    setData((prev) => ({
+      ...prev,
+      conversations: prev.conversations.map((c) =>
         c.id === conversationId
-          ? {
-              ...c,
-              controlMode: 'human_active',
-              assignedEmployee: 'مي',
-              unreadCount: 0,
-            }
+          ? { ...c, controlMode: 'human_active', assignedEmployee: 'مدير النظام', unreadCount: 0 }
           : c
-      )
-    );
+      ),
+    }));
     pushActivity({
       title: `استلام محادثة ${conv.customerName} وإيقاف المساعد الذكي`,
-      actor: 'مي · مدير النظام',
+      actor: 'مدير النظام',
       time: nowFormattedTime(),
       type: 'conversation',
+    });
+    runWrite('تعذر استلام المحادثة', async () => {
+      const { conversation } = await dataApi.takeOverConversation(conversationId);
+      replaceConversation(conversation);
     });
   };
 
   const releaseConversationToAI = (conversationId: string) => {
     const conv = conversations.find((c) => c.id === conversationId);
     if (!conv) return;
-    setConversations((prev) =>
-      prev.map((c) =>
+    setData((prev) => ({
+      ...prev,
+      conversations: prev.conversations.map((c) =>
         c.id === conversationId
-          ? {
-              ...c,
-              controlMode: 'ai',
-              assignedEmployee: undefined,
-            }
+          ? { ...c, controlMode: 'ai', assignedEmployee: undefined }
           : c
-      )
-    );
+      ),
+    }));
     pushActivity({
       title: `إعادة تفعيل المساعد الذكي لمحادثة ${conv.customerName}`,
-      actor: 'مي · مدير النظام',
+      actor: 'مدير النظام',
       time: nowFormattedTime(),
       type: 'conversation',
+    });
+    runWrite('تعذر إعادة المحادثة للمساعد', async () => {
+      const { conversation } = await dataApi.releaseConversationToAI(conversationId);
+      replaceConversation(conversation);
     });
   };
 
@@ -236,32 +319,50 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
     const trimmed = text.trim();
     if (!trimmed && !attachment) return;
     const timestamp = nowFormattedTime();
-    setConversations((prev) =>
-      prev.map((c) => {
+    const body = trimmed || attachment?.title || '';
+
+    setData((prev) => ({
+      ...prev,
+      conversations: prev.conversations.map((c) => {
         if (c.id !== conversationId) return c;
-        const msg = {
-          id: `msg-${Date.now()}`,
-          sender: 'human' as const,
-          senderName: 'مي (مدير النظام)',
-          text: trimmed || (attachment ? attachment.title : ''),
-          timestamp,
-          attachment,
-        };
         return {
           ...c,
           controlMode: 'human_active',
-          assignedEmployee: 'مي',
+          assignedEmployee: 'مدير النظام',
           unreadCount: 0,
-          lastMessagePreview: trimmed || attachment?.title || '',
+          lastMessagePreview: body,
           lastMessageTime: timestamp,
-          messages: [...c.messages, msg],
+          messages: [
+            ...c.messages,
+            {
+              id: `msg-local-${Date.now()}`,
+              sender: 'human' as const,
+              senderName: 'مدير النظام',
+              text: body,
+              timestamp,
+              attachment,
+            },
+          ],
         };
-      })
-    );
+      }),
+    }));
+
+    runWrite('تعذر حفظ الرسالة', async () => {
+      const { conversation } = await dataApi.sendMessage(conversationId, {
+        text: body,
+        attachment,
+      });
+      replaceConversation(conversation);
+    });
   };
 
   const clearAiChatError = () => setAiChatError(null);
 
+  /**
+   * Local AI rehearsal: types a customer message and asks the AI for the reply
+   * without touching Meta. Kept for testing the assistant's answers; these
+   * messages are intentionally not persisted.
+   */
   const simulateCustomerReply = async (
     conversationId: string,
     text: string
@@ -283,12 +384,13 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
     const updatedHistory = [...target.messages, customerMsg];
 
     // CRITICAL BUSINESS RULE:
-    // If human employee has taken over (controlMode === 'human_active'), AI MUST NOT send any message!
+    // If a human has taken over (controlMode === 'human_active'), the AI must not send.
     const shouldAIReply =
       target.controlMode !== 'human_active' && settings.aiAutoReplyEnabled;
 
-    setConversations((prev) =>
-      prev.map((c) =>
+    setData((prev) => ({
+      ...prev,
+      conversations: prev.conversations.map((c) =>
         c.id === conversationId
           ? {
               ...c,
@@ -298,8 +400,8 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
               messages: [...c.messages, customerMsg],
             }
           : c
-      )
-    );
+      ),
+    }));
 
     if (!shouldAIReply) return;
 
@@ -329,22 +431,21 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
         timestamp: replyTime,
       };
 
-      setConversations((prev) =>
-        prev.map((c) => {
+      setData((prev) => ({
+        ...prev,
+        conversations: prev.conversations.map((c) => {
           if (c.id !== conversationId) return c;
           // Double-check takeover wasn't activated mid-flight
           if (c.controlMode === 'human_active') return c;
           return {
             ...c,
-            controlMode: result.shouldEscalateToHuman
-              ? 'needs_human'
-              : c.controlMode,
+            controlMode: result.shouldEscalateToHuman ? 'needs_human' : c.controlMode,
             lastMessagePreview: aiMsg.text,
             lastMessageTime: replyTime,
             messages: [...c.messages, aiMsg],
           };
-        })
-      );
+        }),
+      }));
 
       if (result.shouldEscalateToHuman) {
         pushActivity({
@@ -358,9 +459,7 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (err: unknown) {
       setAiChatError(
-        err instanceof Error
-          ? err.message
-          : 'تعذر توليد الرد من المساعد الذكي.'
+        err instanceof Error ? err.message : 'تعذر توليد الرد من المساعد الذكي.'
       );
     } finally {
       setAiTypingConversationId((curr) =>
@@ -401,79 +500,78 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const applyOrderDecision = (
+    orderId: string,
+    patch: Partial<Order>,
+    activityTitle: string
+  ) => {
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) return;
+    const stamp = `اليوم - ${nowFormattedTime()}`;
+    setData((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) =>
+        o.id === orderId
+          ? { ...o, ...patch, ownerDecisionAt: stamp, ownerDecisionBy: 'مدير النظام' }
+          : o
+      ),
+    }));
+    pushActivity({
+      title: activityTitle,
+      actor: 'مدير النظام',
+      time: nowFormattedTime(),
+      type: 'order',
+    });
+  };
+
   const approveOrder = (orderId: string) => {
     const target = orders.find((o) => o.id === orderId);
     if (!target) return;
-    const timestamp = `اليوم - ${nowFormattedTime()}`;
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              status: 'approved',
-              ownerDecisionAt: timestamp,
-              ownerDecisionBy: 'مي',
-              changeRequestNote: undefined,
-              rejectionReason: undefined,
-            }
-          : o
-      )
+    applyOrderDecision(
+      orderId,
+      { status: 'approved', changeRequestNote: undefined, rejectionReason: undefined },
+      `اعتماد الطلب #${orderId} (${target.customerName})`
     );
-    pushActivity({
-      title: `اعتماد الطلب #${orderId} (${target.customerName})`,
-      actor: 'مي · مدير النظام',
-      time: nowFormattedTime(),
-      type: 'order',
+    runWrite('تعذر اعتماد الطلب', async () => {
+      const { order } = await dataApi.approveOrder(orderId);
+      setData((prev) => ({
+        ...prev,
+        orders: prev.orders.map((o) => (o.id === order.id ? order : o)),
+      }));
     });
   };
 
   const requestOrderChanges = (orderId: string, note: string) => {
     const target = orders.find((o) => o.id === orderId);
     if (!target) return;
-    const timestamp = `اليوم - ${nowFormattedTime()}`;
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              status: 'changes_requested',
-              changeRequestNote: note.trim(),
-              ownerDecisionAt: timestamp,
-              ownerDecisionBy: 'مي',
-            }
-          : o
-      )
+    applyOrderDecision(
+      orderId,
+      { status: 'changes_requested', changeRequestNote: note.trim() },
+      `طلب تعديل على الطلب #${orderId}`
     );
-    pushActivity({
-      title: `طلب تعديل على الطلب #${orderId}`,
-      actor: 'مي · مدير النظام',
-      time: nowFormattedTime(),
-      type: 'order',
+    runWrite('تعذر حفظ طلب التعديل', async () => {
+      const { order } = await dataApi.requestOrderChanges(orderId, note.trim());
+      setData((prev) => ({
+        ...prev,
+        orders: prev.orders.map((o) => (o.id === order.id ? order : o)),
+      }));
     });
   };
 
   const rejectOrder = (orderId: string, reason: string) => {
     const target = orders.find((o) => o.id === orderId);
     if (!target) return;
-    const timestamp = `اليوم - ${nowFormattedTime()}`;
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              status: 'rejected',
-              rejectionReason: reason.trim(),
-              ownerDecisionAt: timestamp,
-              ownerDecisionBy: 'مي',
-            }
-          : o
-      )
+    applyOrderDecision(
+      orderId,
+      { status: 'rejected', rejectionReason: reason.trim() },
+      `رفض الطلب #${orderId}`
     );
-    pushActivity({
-      title: `رفض الطلب #${orderId}`,
-      actor: 'مي · مدير النظام',
-      time: nowFormattedTime(),
-      type: 'order',
+    runWrite('تعذر رفض الطلب', async () => {
+      const { order } = await dataApi.rejectOrder(orderId, reason.trim());
+      setData((prev) => ({
+        ...prev,
+        orders: prev.orders.map((o) => (o.id === order.id ? order : o)),
+      }));
     });
   };
 
@@ -491,17 +589,17 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
     const nextId = String(
       Math.max(...orders.map((o) => Number(o.id) || 1000), 1024) + 1
     );
-    const timestamp = `اليوم - ${nowFormattedTime()}`;
+    const stamp = `اليوم - ${nowFormattedTime()}`;
     const newOrder: Order = {
       id: nextId,
-      status: 'pending_approval', // Always pending until owner approves
+      status: 'pending_approval',
       customerId: conv.customerId,
       customerName: conv.customerName,
       customerPhone: conv.customerPhone,
       market: conv.market,
       pricingTier: payload.pricingTier,
-      customerConfirmedAt: timestamp,
-      createdAt: timestamp,
+      customerConfirmedAt: stamp,
+      createdAt: stamp,
       conversationId: conv.id,
       items: [
         {
@@ -513,13 +611,23 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
         },
       ],
     };
-    setOrders((prev) => [newOrder, ...prev]);
+
+    setData((prev) => ({ ...prev, orders: [newOrder, ...prev.orders] }));
     pushActivity({
       title: `إنشاء طلب جديد #${nextId} بانتظار موافقة الإدارة`,
-      actor: 'مي · مدير النظام',
+      actor: 'مدير النظام',
       time: nowFormattedTime(),
       type: 'order',
     });
+
+    runWrite('تعذر إنشاء الطلب', async () => {
+      const { order } = await dataApi.createOrder({ id: nextId, ...payload });
+      setData((prev) => ({
+        ...prev,
+        orders: prev.orders.map((o) => (o.id === order.id ? order : o)),
+      }));
+    });
+
     return newOrder;
   };
 
@@ -557,14 +665,30 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
       };
     }
 
-    setProducts((prev) => [newProd, ...prev]);
-    setPriceMatrices((prev) => [{ productId: id, bySize }, ...prev]);
+    setData((prev) => ({
+      ...prev,
+      products: [newProd, ...prev.products],
+      priceMatrices: [{ productId: id, bySize }, ...prev.priceMatrices],
+    }));
     pushActivity({
       title: `إضافة منتج جديد: ${newProd.name}`,
-      actor: 'مي · مدير النظام',
+      actor: 'مدير النظام',
       time: nowFormattedTime(),
       type: 'product',
     });
+
+    runWrite('تعذر حفظ المنتج', async () => {
+      const { product, priceMatrix } = await dataApi.addProduct({ id, ...payload });
+      setData((prev) => ({
+        ...prev,
+        products: prev.products.map((p) => (p.id === id ? product : p)),
+        priceMatrices: [
+          priceMatrix,
+          ...prev.priceMatrices.filter((m) => m.productId !== id),
+        ],
+      }));
+    });
+
     return newProd;
   };
 
@@ -575,39 +699,61 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
     tier: PricingTier,
     price: number
   ) => {
-    setPriceMatrices((prev) => {
-      const exists = prev.some((m) => m.productId === productId);
+    setData((prev) => {
+      const exists = prev.priceMatrices.some((m) => m.productId === productId);
       if (!exists) {
-        return [
-          ...prev,
-          {
-            productId,
-            bySize: {
-              [size]: {
-                EG: market === 'EG' ? { [tier]: price } : {},
-                SA: market === 'SA' ? { [tier]: price } : {},
-              },
-            },
-          },
-        ];
-      }
-      return prev.map((m) => {
-        if (m.productId !== productId) return m;
-        const sizeObj = m.bySize[size] ?? { EG: {}, SA: {} };
         return {
-          ...m,
-          bySize: {
-            ...m.bySize,
-            [size]: {
-              ...sizeObj,
-              [market]: {
-                ...(sizeObj[market] ?? {}),
-                [tier]: price,
+          ...prev,
+          priceMatrices: [
+            ...prev.priceMatrices,
+            {
+              productId,
+              bySize: {
+                [size]: {
+                  EG: market === 'EG' ? { [tier]: price } : {},
+                  SA: market === 'SA' ? { [tier]: price } : {},
+                },
               },
             },
-          },
+          ],
         };
+      }
+      return {
+        ...prev,
+        priceMatrices: prev.priceMatrices.map((m) => {
+          if (m.productId !== productId) return m;
+          const sizeObj = m.bySize[size] ?? { EG: {}, SA: {} };
+          return {
+            ...m,
+            bySize: {
+              ...m.bySize,
+              [size]: {
+                ...sizeObj,
+                [market]: {
+                  ...(sizeObj[market] ?? {}),
+                  [tier]: price,
+                },
+              },
+            },
+          };
+        }),
+      };
+    });
+
+    runWrite('تعذر حفظ السعر', async () => {
+      const { priceMatrix } = await dataApi.setProductPrice(productId, {
+        size,
+        market,
+        tier,
+        price,
       });
+      setData((prev) => ({
+        ...prev,
+        priceMatrices: [
+          priceMatrix,
+          ...prev.priceMatrices.filter((m) => m.productId !== productId),
+        ],
+      }));
     });
   };
 
@@ -615,32 +761,74 @@ export function LusterProvider({ children }: { children: React.ReactNode }) {
     productId: string,
     availability: Product['availability']
   ) => {
-    setProducts((prev) =>
-      prev.map((p) => (p.id === productId ? { ...p, availability } : p))
-    );
+    setData((prev) => ({
+      ...prev,
+      products: prev.products.map((p) =>
+        p.id === productId ? { ...p, availability } : p
+      ),
+    }));
+    runWrite('تعذر تحديث حالة التوفر', async () => {
+      const { product } = await dataApi.setProductAvailability(productId, availability);
+      setData((prev) => ({
+        ...prev,
+        products: prev.products.map((p) => (p.id === product.id ? product : p)),
+      }));
+    });
   };
 
   const markAllNotificationsRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    setData((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+    }));
+    runWrite('تعذر تعليم الإشعارات كمقروءة', async () => {
+      await dataApi.markAllNotificationsRead();
+    });
   };
 
   const toggleKnowledgeEntry = (id: string) => {
-    setKnowledgeBase((prev) =>
-      prev.map((k) => (k.id === id ? { ...k, active: !k.active } : k))
-    );
+    setData((prev) => ({
+      ...prev,
+      knowledgeBase: prev.knowledgeBase.map((k) =>
+        k.id === id ? { ...k, active: !k.active } : k
+      ),
+    }));
+    runWrite('تعذر تحديث القاعدة', async () => {
+      const { entry } = await dataApi.toggleKnowledgeEntry(id);
+      setData((prev) => ({
+        ...prev,
+        knowledgeBase: prev.knowledgeBase.map((k) => (k.id === entry.id ? entry : k)),
+      }));
+    });
   };
 
-  const addKnowledgeEntry = (
-    entry: Omit<KnowledgeEntry, 'id' | 'updatedAt'>
-  ) => {
-    setKnowledgeBase((prev) => [
-      { id: `kb-${Date.now()}`, updatedAt: 'الآن', ...entry },
+  const addKnowledgeEntry = (entry: Omit<KnowledgeEntry, 'id' | 'updatedAt'>) => {
+    const optimistic: KnowledgeEntry = {
+      id: `kb-local-${Date.now()}`,
+      updatedAt: 'الآن',
+      ...entry,
+    };
+    setData((prev) => ({
       ...prev,
-    ]);
+      knowledgeBase: [optimistic, ...prev.knowledgeBase],
+    }));
+    runWrite('تعذر حفظ القاعدة', async () => {
+      const { entry: saved } = await dataApi.addKnowledgeEntry(entry);
+      setData((prev) => ({
+        ...prev,
+        knowledgeBase: prev.knowledgeBase.map((k) =>
+          k.id === optimistic.id ? saved : k
+        ),
+      }));
+    });
   };
 
   const updateSettings = (patch: Partial<IntegrationSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
+    setData((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }));
+    runWrite('تعذر حفظ الإعدادات', async () => {
+      const { settings: saved } = await dataApi.updateSettings(patch);
+      setData((prev) => ({ ...prev, settings: saved }));
+    });
   };
 
   const persistSavedInsights = (next: SavedAiInsight[]) => {

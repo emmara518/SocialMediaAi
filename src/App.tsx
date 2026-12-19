@@ -1,4 +1,5 @@
 import React from 'react';
+import { AuthGate } from './components/AuthGate';
 import { LusterProvider, useLuster } from './services/lusterStore';
 import { BottomNav } from './components/layout/BottomNav';
 import { FloatingAiButton } from './components/layout/FloatingAiButton';
@@ -82,8 +83,10 @@ function MobileAppShell() {
 
 export default function App() {
   return (
-    <LusterProvider>
-      <MobileAppShell />
-    </LusterProvider>
+    <AuthGate>
+      <LusterProvider>
+        <MobileAppShell />
+      </LusterProvider>
+    </AuthGate>
   );
 }

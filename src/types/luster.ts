@@ -214,3 +214,15 @@ export interface SocialPostDraftRecord {
   note?: string;
 }
 
+/** One call returns everything the panel renders; see server/data.ts. */
+export interface BootstrapPayload {
+  conversations: Conversation[];
+  orders: Order[];
+  products: Product[];
+  priceMatrices: ProductPriceMatrix[];
+  notifications: NotificationItem[];
+  activities: ActivityItem[];
+  knowledgeBase: KnowledgeEntry[];
+  customers: CustomerProfile[];
+  settings: IntegrationSettings;
+}
