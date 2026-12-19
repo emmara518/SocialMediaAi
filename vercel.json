@@ -4,9 +4,30 @@
   "outputDirectory": "dist",
   "installCommand": "npm install",
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api" },
-    { "source": "/auth/callback", "destination": "/api" },
-    { "source": "/auth/callback/", "destination": "/api" }
+    {
+      "source": "/api/(.*)",
+      "destination": "/api"
+    },
+    {
+      "source": "/auth/callback",
+      "destination": "/api"
+    },
+    {
+      "source": "/auth/callback/",
+      "destination": "/api"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/privacy.html"
+    },
+    {
+      "source": "/terms",
+      "destination": "/terms.html"
+    },
+    {
+      "source": "/data-deletion",
+      "destination": "/data-deletion.html"
+    }
   ],
   "functions": {
     "api/index.ts": {
