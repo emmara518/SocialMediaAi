@@ -170,7 +170,7 @@ export function MetaConnectCard({
                     : 'bg-white/15 text-white/90'
               }`}
             >
-              {channel.label} {channel.on ? '✓' : '—'}
+              {channel.on ? `${channel.label} ✓` : `${channel.label}: مش مربوط`}
             </span>
           ))}
         </div>
