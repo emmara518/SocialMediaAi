@@ -460,6 +460,87 @@ async function main(): Promise<void> {
   });
   check('the metrics endpoint filters by key', metricsQuery.status === 200 && metricsQuery.json?.facts?.length === 2);
 
+  console.log('strategy templates (pricing ladder, bundle, free-shipping threshold)');
+  // A cost row is what the ladder needs; without it the template must refuse.
+  const noCost = await call('POST', '/api/strategist/strategy/pricing_ladder', {
+    market: 'EG',
+    productId: 'prod-degreaser',
+    size: '4 لتر',
+  });
+  check(
+    'pricing ladder refuses when no cost is recorded',
+    noCost.status === 200 && noCost.json?.result?.ok === false && Boolean(noCost.json?.result?.rejectedReason),
+    noCost.json?.result?.rejectedReason
+  );
+  check('a refused ladder returns no invented numbers', (noCost.json?.result?.steps?.length ?? 0) === 0);
+
+  await query(
+    `insert into product_costs (product_id, market, size, unit_cost, effective_from)
+     values ('prod-degreaser', 'EG', '4 لتر', 200, now() - interval '1 day')
+     on conflict do nothing`
+  );
+
+  const ladder = await call('POST', '/api/strategist/strategy/pricing_ladder', {
+    market: 'EG',
+    productId: 'prod-degreaser',
+    size: '4 لتر',
+  });
+  check('pricing ladder computes three tiers', ladder.status === 200 && ladder.json?.result?.steps?.length === 3);
+  const ladderSteps = ladder.json?.result?.steps ?? [];
+  check(
+    'ladder tiers step down from retail',
+    ladderSteps.length === 3 &&
+      ladderSteps[0].value > ladderSteps[1].value &&
+      ladderSteps[1].value > ladderSteps[2].value
+  );
+  check(
+    'every ladder tier keeps the 15% floor with a real cost',
+    ladder.json?.result?.ok === true && (ladder.json?.result?.warnings?.length ?? 0) === 0,
+    JSON.stringify(ladder.json?.result?.warnings)
+  );
+  check(
+    'ladder impact is a per-unit margin from the recorded cost',
+    Math.round(ladder.json?.result?.impact?.value) === Math.round(ladderSteps[1].value - 200),
+    String(ladder.json?.result?.impact?.value)
+  );
+
+  const greedyBundle = await call('POST', '/api/strategist/strategy/bundle', {
+    market: 'EG',
+    items: [{ productId: 'prod-degreaser', size: '4 لتر', quantity: 2 }],
+    discountPct: 0.5,
+  });
+  check(
+    'bundle rejects a discount that breaks the margin floor',
+    greedyBundle.status === 200 &&
+      greedyBundle.json?.result?.ok === false &&
+      Boolean(greedyBundle.json?.result?.rejectedReason),
+    greedyBundle.json?.result?.rejectedReason
+  );
+
+  const safeBundle = await call('POST', '/api/strategist/strategy/bundle', {
+    market: 'EG',
+    items: [{ productId: 'prod-degreaser', size: '4 لتر', quantity: 2 }],
+    discountPct: 0.05,
+  });
+  check(
+    'bundle accepts a small discount above the floor',
+    safeBundle.status === 200 && safeBundle.json?.result?.ok === true,
+    JSON.stringify(safeBundle.json?.result?.warnings)
+  );
+
+  const threshold = await call('POST', '/api/strategist/strategy/threshold_offer', { market: 'EG' });
+  const thresholdResult = threshold.json?.result;
+  check('free-shipping threshold answers over HTTP', threshold.status === 200 && Boolean(thresholdResult));
+  check(
+    'the threshold never returns a number without its inputs',
+    thresholdResult?.ok === true
+      ? Boolean(thresholdResult?.impact?.inputs && Object.keys(thresholdResult.impact.inputs).length > 0)
+      : Boolean(thresholdResult?.rejectedReason)
+  );
+
+  const unknownTemplate = await call('POST', '/api/strategist/strategy/nope', { market: 'EG' });
+  check('an unknown template is refused', unknownTemplate.status === 404, String(unknownTemplate.status));
+
   console.log('inbox loop');
   const { setGraphSender } = await import('../server/meta/graph.ts');
   const { setSalesReplyGenerator } = await import('../server/ai/salesReply.ts');

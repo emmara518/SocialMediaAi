@@ -6,6 +6,8 @@ import type { ReportMode } from './report.ts';
 import { currentPlan, generatePlan, updateObjective } from './plan.ts';
 import type { ObjectiveStatus, PlanPeriod } from './plan.ts';
 import { computeMetrics } from './metrics.ts';
+import { runTemplate } from './strategies.ts';
+import type { StrategyTemplate } from './strategies.ts';
 
 /**
  * Strategist v2 HTTP surface (spec §11). Every route sits behind the admin
@@ -125,6 +127,16 @@ export function createStrategistRouter(): Router {
       return;
     }
     res.json({ plan });
+  });
+
+  router.post('/strategy/:template', async (req: Request, res: Response) => {
+    const template = req.params['template'] as StrategyTemplate;
+    if (!['pricing_ladder', 'bundle', 'threshold_offer'].includes(template)) {
+      res.status(404).json({ error: 'قالب غير معروف.' });
+      return;
+    }
+    const result = await runTemplate(template, (req.body ?? {}) as Record<string, unknown>);
+    res.json({ result });
   });
 
   router.post('/metrics', async (req: Request, res: Response) => {

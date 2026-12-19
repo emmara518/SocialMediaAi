@@ -9,6 +9,7 @@ import {
   BookOpen,
   Users,
   BarChart2,
+  BarChart3,
   Settings,
   Sparkles,
   Megaphone,
@@ -100,6 +101,13 @@ export function NavigationDrawer() {
       icon: Sparkles,
       target: { screen: 'ai_strategist' },
       activeScreens: ['ai_strategist'],
+    },
+    {
+      id: 'strategist_report',
+      label: 'تقرير المستشار (أرقام وتوصيات)',
+      icon: BarChart3,
+      target: { screen: 'strategist_report' },
+      activeScreens: ['strategist_report'],
     },
     {
       id: 'social_hub',

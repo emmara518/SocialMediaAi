@@ -19,6 +19,7 @@ import {
 } from './screens/SecondaryScreens';
 import { IntegrationsSettingsScreen } from './screens/IntegrationsSettingsScreen';
 import { AiStrategistScreen } from './screens/AiStrategistScreen';
+import { StrategistReportScreen } from './screens/StrategistReportScreen';
 import { SocialHubScreen } from './screens/SocialHubScreen';
 
 function MobileAppShell() {
@@ -56,6 +57,8 @@ function MobileAppShell() {
         return <IntegrationsSettingsScreen />;
       case 'ai_strategist':
         return <AiStrategistScreen />;
+      case 'strategist_report':
+        return <StrategistReportScreen />;
       case 'social_hub':
         return (
           <SocialHubScreen

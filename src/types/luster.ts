@@ -32,6 +32,7 @@ export type ActiveRoute =
   | { screen: 'reports' }
   | { screen: 'settings' }
   | { screen: 'ai_strategist' }
+  | { screen: 'strategist_report' }
   | {
       screen: 'social_hub';
       initialTab?: 'comments' | 'publish';
