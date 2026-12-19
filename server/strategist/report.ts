@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { many, one, query } from '../db.ts';
 import { computeMetrics } from './metrics.ts';
 import type { MetricFact } from './metrics.ts';
-import { ASSUMPTIONS, evaluateRules } from './rules.ts';
+import { ASSUMPTIONS, RULE_THRESHOLDS, evaluateRules } from './rules.ts';
 import type { Finding } from './rules.ts';
 import type { MarketCode } from '../../src/types/luster.ts';
 
@@ -40,6 +40,15 @@ export interface StrategistReport {
   facts: MetricFact[];
   findings: Finding[];
   unknowns: string[];
+  /** What each rule needs before it fires, so a quiet report can say why it is quiet. */
+  thresholds: Array<{
+    ruleId: string;
+    label: string;
+    comparison: 'above' | 'below';
+    threshold: number;
+    unit: string;
+    text: string;
+  }>;
   engine: { rulesVersion: string; model: string | null; factsHash: string };
 }
 
@@ -170,6 +179,14 @@ export async function buildReport(input: BuildReportInput): Promise<StrategistRe
     facts: Object.values(metrics.facts),
     findings,
     unknowns,
+    thresholds: RULE_THRESHOLDS.map((rule) => ({
+      ruleId: rule.ruleId,
+      label: rule.label,
+      comparison: rule.comparison,
+      threshold: rule.threshold,
+      unit: rule.unit,
+      text: rule.text,
+    })),
     engine: {
       rulesVersion: RULES_VERSION,
       model: null,

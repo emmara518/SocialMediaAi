@@ -360,6 +360,24 @@ export function StrategistReportScreen() {
                     مفيش توصية قوية في الفترة دي — الأرقام الأساسية سليمة.
                   </div>
                 )}
+
+                {/* Why a report can be quiet: every rule and the line it needs. */}
+                <details
+                  data-testid="rule-thresholds"
+                  className="rounded-2xl bg-white border border-[var(--luster-border)] px-3.5 py-3"
+                >
+                  <summary className="text-[12px] font-extrabold text-[#3F3A50] cursor-pointer">
+                    حدود القواعد ({report.thresholds.length}) — بنقيس على إيه
+                  </summary>
+                  <ul className="mt-2 space-y-1.5">
+                    {report.thresholds.map((rule) => (
+                      <li key={rule.ruleId} className="text-[11px] leading-relaxed text-[#524C63]">
+                        <span className="font-extrabold text-[#1A1625]">{rule.label}: </span>
+                        {rule.text}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               </div>
             </section>
 

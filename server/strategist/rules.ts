@@ -22,6 +22,74 @@ export const ASSUMPTIONS = {
   marginGapRecovery: 0.5,
 } as const;
 
+/** Every rule's trigger, in one place, so the screen can show it and the tests can assert it. */
+export const RULE_THRESHOLDS = [
+  {
+    ruleId: 'coverage_low',
+    label: 'جودة البيانات',
+    comparison: 'below',
+    threshold: 60,
+    unit: 'pct',
+    text: 'تطلع توصية لو جودة البيانات أقل من 60%',
+  },
+  {
+    ruleId: 'price_objection_dominant',
+    label: 'الاعتراض على السعر',
+    comparison: 'above',
+    threshold: 0.4,
+    unit: 'pct',
+    text: 'تطلع توصية لو أكثر من 40% من المحادثات المغلقة خسرناها بسبب السعر',
+  },
+  {
+    ruleId: 'margin_leak_shipping',
+    label: 'عجز الشحن',
+    comparison: 'above',
+    threshold: 0,
+    unit: 'money',
+    text: 'تطلع توصية لو الشحن المحصّل أقل من تكلفته (أو الشحن أكثر من 15% من الإيراد)',
+  },
+  {
+    ruleId: 'cod_refusal_spike',
+    label: 'رفض الدفع عند الاستلام',
+    comparison: 'above',
+    threshold: 0.2,
+    unit: 'pct',
+    text: 'تطلع توصية لو نسبة الرفض أعلى من 20%',
+  },
+  {
+    ruleId: 'slow_first_response',
+    label: 'وسيط أول رد',
+    comparison: 'above',
+    threshold: 30,
+    unit: 'minutes',
+    text: 'تطلع توصية لو وسيط أول رد أكثر من 30 دقيقة',
+  },
+  {
+    ruleId: 'approval_latency',
+    label: 'زمن اعتماد الطلب',
+    comparison: 'above',
+    threshold: 0.25,
+    unit: 'days',
+    text: 'تطلع توصية لو اعتماد الطلب بياخد أكثر من 6 ساعات وسطياً',
+  },
+  {
+    ruleId: 'hero_sku_low_margin',
+    label: 'هامش أكبر منتج',
+    comparison: 'below',
+    threshold: 0,
+    unit: 'pct',
+    text: 'تطلع توصية لو أكبر منتج يمثل أكثر من 25% من الإيراد وهامشه أقل من هامشك العام',
+  },
+  {
+    ruleId: 'stockout_loss',
+    label: 'خسارة نفاد المخزون',
+    comparison: 'above',
+    threshold: 0,
+    unit: 'money',
+    text: 'تطلع توصية لو فيه محادثات اتقفلت بسبب نفاد المخزون',
+  },
+] as const;
+
 export interface FindingImpact {
   formulaId: string;
   value: number;
@@ -137,7 +205,8 @@ export function evaluateRules(facts: Record<string, MetricFact>, market: MarketC
   // 4. COD refusals.
   const refusal = value(facts, 'm_refusal_rate');
   const refusalCost = value(facts, 'm_refusal_cost');
-  if (refusal !== null && refusal > 0.2) {
+  const refusalThreshold = RULE_THRESHOLDS.find((rule) => rule.ruleId === 'cod_refusal_spike')!.threshold;
+  if (refusal !== null && refusal > refusalThreshold) {
     const recoverable = (refusalCost ?? 0) * ASSUMPTIONS.recoverableRefusalShare;
     findings.push({
       id: 'f_cod',

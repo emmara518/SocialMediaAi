@@ -419,6 +419,128 @@ async function main(): Promise<void> {
     !gatedFindings.some((finding) => finding.ruleId === 'price_objection_dominant')
   );
 
+  console.log('every rule fires when its own condition holds');
+  type Fixture = Array<[string, number, string?]>;
+  const factsFor = (entries: Fixture): Record<string, never> =>
+    Object.fromEntries(
+      entries.map(([id, factValue, unit]) => [
+        id,
+        {
+          id,
+          label: id,
+          value: factValue,
+          unit: unit ?? 'pct',
+          available: true,
+          coverage: 1,
+          inputs: [],
+          source: 'test',
+        },
+      ])
+    ) as Record<string, never>;
+
+  const ruleCases: Array<{
+    ruleId: string;
+    fires: Fixture;
+    quiet: Fixture;
+  }> = [
+    {
+      ruleId: 'coverage_low',
+      fires: [['m_data_quality', 40]],
+      quiet: [['m_data_quality', 80]],
+    },
+    {
+      ruleId: 'price_objection_dominant',
+      fires: [
+        ['m_price_objection_share', 0.5],
+        ['m_lost_value', 10000, 'EGP'],
+        ['m_aov', 800, 'EGP'],
+      ],
+      quiet: [
+        ['m_price_objection_share', 0.2],
+        ['m_lost_value', 10000, 'EGP'],
+        ['m_aov', 800, 'EGP'],
+      ],
+    },
+    {
+      ruleId: 'margin_leak_shipping',
+      fires: [
+        ['m_shipping_leak', 500, 'EGP'],
+        ['m_shipping_charged', 100, 'EGP'],
+        ['m_shipping_cost', 600, 'EGP'],
+      ],
+      quiet: [
+        ['m_shipping_leak', 0, 'EGP'],
+        ['m_shipping_share', 0.1],
+      ],
+    },
+    {
+      ruleId: 'cod_refusal_spike',
+      fires: [
+        ['m_refusal_rate', 0.25],
+        ['m_refusal_cost', 1000, 'EGP'],
+      ],
+      quiet: [
+        ['m_refusal_rate', 0.12],
+        ['m_refusal_cost', 1000, 'EGP'],
+      ],
+    },
+    {
+      ruleId: 'slow_first_response',
+      fires: [
+        ['m_first_response_median', 45, 'minutes'],
+        ['m_first_response_p90', 120, 'minutes'],
+      ],
+      quiet: [['m_first_response_median', 10, 'minutes']],
+    },
+    {
+      ruleId: 'approval_latency',
+      fires: [['m_approval_latency', 1.5, 'days']],
+      quiet: [['m_approval_latency', 0.1, 'days']],
+    },
+    {
+      ruleId: 'hero_sku_low_margin',
+      fires: [
+        ['m_hero_sku_share', 0.4],
+        ['m_hero_sku_margin', 0.2],
+        ['m_gross_margin_pct', 0.35],
+        ['m_revenue', 50000, 'EGP'],
+      ],
+      quiet: [
+        ['m_hero_sku_share', 0.4],
+        ['m_hero_sku_margin', 0.5],
+        ['m_gross_margin_pct', 0.35],
+        ['m_revenue', 50000, 'EGP'],
+      ],
+    },
+    {
+      ruleId: 'stockout_loss',
+      fires: [['m_stockout_loss', 1500, 'EGP']],
+      quiet: [['m_stockout_loss', 0, 'EGP']],
+    },
+  ];
+
+  const allRuleIds = rules.RULE_THRESHOLDS.map((rule: { ruleId: string }) => rule.ruleId);
+  check(
+    'the rule catalogue covers every rule the engine evaluates',
+    allRuleIds.length === 8 && new Set(allRuleIds).size === 8,
+    allRuleIds.join(',')
+  );
+
+  for (const ruleCase of ruleCases) {
+    const fired = rules.evaluateRules(factsFor(ruleCase.fires), 'EG');
+    check(
+      `${ruleCase.ruleId} fires when its condition holds`,
+      fired.some((finding: { ruleId: string }) => finding.ruleId === ruleCase.ruleId),
+      fired.map((finding: { ruleId: string }) => finding.ruleId).join(',')
+    );
+    const quiet = rules.evaluateRules(factsFor(ruleCase.quiet), 'EG');
+    check(
+      `${ruleCase.ruleId} stays quiet below its threshold`,
+      !quiet.some((finding: { ruleId: string }) => finding.ruleId === ruleCase.ruleId),
+      quiet.map((finding: { ruleId: string }) => finding.ruleId).join(',')
+    );
+  }
+
   console.log('strategist report, comparison and plan over HTTP');
   const reportResponse = await call('POST', '/api/strategist/report', {
     market: 'EG',
@@ -440,6 +562,19 @@ async function main(): Promise<void> {
   );
   check('the report names what it cannot measure', Array.isArray(report?.unknowns) && report.unknowns.length > 0);
   const factLabels = (report?.facts ?? []).map((fact: { label: string }) => fact.label);
+  check(
+    'the report publishes every rule threshold',
+    Array.isArray(report?.thresholds) && report.thresholds.length === 8,
+    String(report?.thresholds?.length)
+  );
+  const codThreshold = (report?.thresholds ?? []).find(
+    (threshold: { ruleId: string }) => threshold.ruleId === 'cod_refusal_spike'
+  );
+  check(
+    'the refusal threshold the merchant is shown is the one the engine uses',
+    codThreshold?.threshold === 0.2 && String(codThreshold?.text).includes('20%'),
+    JSON.stringify(codThreshold)
+  );
   check(
     'no two facts share a label',
     new Set(factLabels).size === factLabels.length,

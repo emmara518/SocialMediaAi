@@ -48,6 +48,14 @@ export interface StrategistReport {
   facts: StrategistFact[];
   findings: StrategistFinding[];
   unknowns: string[];
+  thresholds: Array<{
+    ruleId: string;
+    label: string;
+    comparison: 'above' | 'below';
+    threshold: number;
+    unit: string;
+    text: string;
+  }>;
   engine: { rulesVersion: string; model: string | null; factsHash: string };
 }
 

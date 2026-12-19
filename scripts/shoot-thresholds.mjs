@@ -1,0 +1,18 @@
+import puppeteer from 'puppeteer-core';
+const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',args:['--no-sandbox','--lang=ar-EG']});
+const p = await b.newPage();
+await p.setViewport({width:390,height:844,deviceScaleFactor:2});
+await p.goto('http://127.0.0.1:4173',{waitUntil:'networkidle2'});
+await p.evaluate(async()=>{await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'admin@luster.test',password:'preview-admin-password'})});});
+await p.goto('http://127.0.0.1:4173',{waitUntil:'networkidle2'});
+await new Promise(r=>setTimeout(r,1200));
+await p.evaluate(()=>{document.querySelector('button[aria-label="فتح القائمة"]')?.click();});
+await new Promise(r=>setTimeout(r,500));
+await p.evaluate(()=>{Array.from(document.querySelectorAll('[role="dialog"] button')).find(n=>(n.textContent||'').includes('تقرير المستشار'))?.click();});
+await new Promise(r=>setTimeout(r,3500));
+await p.evaluate(()=>{const d=document.querySelector('[data-testid="rule-thresholds"]'); if(d) d.open=true; d?.scrollIntoView({block:'center'});});
+await new Promise(r=>setTimeout(r,800));
+console.log('thresholds text', await p.evaluate(()=>document.querySelector('[data-testid="rule-thresholds"]')?.innerText?.slice(0,300) ?? null));
+await p.screenshot({path:'/downloads/strategist-thresholds-390.png'});
+await b.close();
+console.log('done');
