@@ -211,3 +211,161 @@ create table if not exists webhook_events (
 );
 
 create index if not exists webhook_events_received_idx on webhook_events (received_at desc);
+
+-- =====================================================================
+-- Strategist v2 (see strategist-v2-spec). Everything below is additive.
+-- =====================================================================
+
+-- Order economics. These are snapshots taken when the order is created, so a
+-- report for last month never changes when a price or cost is edited later.
+alter table orders add column if not exists goods_total numeric(12, 2);
+alter table orders add column if not exists discount_amount numeric(12, 2) not null default 0;
+alter table orders add column if not exists shipping_charged numeric(12, 2) not null default 0;
+alter table orders add column if not exists shipping_cost numeric(12, 2);
+alter table orders add column if not exists cod_fee numeric(12, 2) not null default 0;
+alter table orders add column if not exists order_total numeric(12, 2);
+alter table orders add column if not exists payment_method text;
+alter table orders add column if not exists cod_status text;
+alter table orders add column if not exists delivered_at timestamptz;
+alter table orders add column if not exists collected_at timestamptz;
+
+alter table order_items add column if not exists unit_price numeric(12, 2);
+alter table order_items add column if not exists unit_cost numeric(12, 2);
+
+-- The order lifecycle grows past approval: an approved order is not a sale.
+alter table orders drop constraint if exists orders_status_check;
+alter table orders add constraint orders_status_check check (
+  status in ('draft', 'pending_approval', 'changes_requested', 'approved',
+             'shipped', 'delivered', 'cancelled', 'rejected')
+);
+
+alter table orders drop constraint if exists orders_payment_method_check;
+alter table orders add constraint orders_payment_method_check check (
+  payment_method is null or payment_method in ('cod', 'prepaid')
+);
+
+alter table orders drop constraint if exists orders_cod_status_check;
+alter table orders add constraint orders_cod_status_check check (
+  cod_status is null or cod_status in ('pending', 'collected', 'refused', 'returned', 'partial_return', 'n_a')
+);
+
+-- Cost per product/market/size, versioned by date so historical margin stays true.
+create table if not exists product_costs (
+  product_id text not null references products (id) on delete cascade,
+  market text not null check (market in ('EG', 'SA')),
+  size text not null,
+  unit_cost numeric(12, 2) not null check (unit_cost >= 0),
+  effective_from timestamptz not null default now(),
+  primary key (product_id, market, size, effective_from)
+);
+
+-- Conversation outcomes, so conversion and lost value can be measured.
+alter table conversations add column if not exists started_at timestamptz;
+alter table conversations add column if not exists first_inbound_at timestamptz;
+alter table conversations add column if not exists first_response_at timestamptz;
+alter table conversations add column if not exists closed_at timestamptz;
+alter table conversations add column if not exists disposition text;
+alter table conversations add column if not exists lost_reason text;
+alter table conversations add column if not exists suggested_reason text;
+
+alter table conversations drop constraint if exists conversations_disposition_check;
+alter table conversations add constraint conversations_disposition_check check (
+  disposition is null or disposition in ('open', 'won', 'lost', 'abandoned')
+);
+
+alter table conversations drop constraint if exists conversations_lost_reason_check;
+alter table conversations add constraint conversations_lost_reason_check check (
+  lost_reason is null or lost_reason in ('price', 'shipping_cost', 'no_stock', 'wrong_product',
+                                         'no_reply', 'trust_payment', 'found_elsewhere', 'other')
+);
+
+-- Competitor prices: every number carries its source and capture date.
+create table if not exists competitor_prices (
+  id text primary key,
+  product_id text not null references products (id) on delete cascade,
+  size text not null,
+  market text not null check (market in ('EG', 'SA')),
+  tier text not null default 'retail' check (tier in ('retail', 'wholesale', 'bulk_wholesale')),
+  competitor_name text not null,
+  price numeric(12, 2) not null check (price >= 0),
+  currency text not null,
+  source_url text,
+  capture_method text not null default 'manual' check (capture_method in ('manual', 'screenshot', 'assisted_web')),
+  confidence text not null default 'medium' check (confidence in ('high', 'medium', 'low')),
+  notes text,
+  captured_at timestamptz not null default now(),
+  captured_by text
+);
+
+create index if not exists competitor_prices_lookup_idx
+  on competitor_prices (product_id, size, market, captured_at desc);
+
+-- Shipping tariffs per carrier/governorate, versioned by date.
+create table if not exists carrier_rates (
+  id text primary key,
+  carrier text not null,
+  market text not null check (market in ('EG', 'SA')),
+  governorate text not null default '',
+  weight_bracket text not null default '',
+  cost numeric(12, 2) not null check (cost >= 0),
+  return_fee numeric(12, 2) not null default 0,
+  cod_fee_pct numeric(6, 3) not null default 0,
+  effective_from timestamptz not null default now()
+);
+
+-- Merchant targets the plan is measured against.
+create table if not exists goals (
+  id text primary key,
+  market text not null check (market in ('EG', 'SA')),
+  metric_key text not null,
+  period text not null check (period in ('month', 'week')),
+  target_value numeric(14, 2) not null,
+  set_at timestamptz not null default now(),
+  set_by text,
+  note text
+);
+
+-- Stored reports: one object per run, with the engine versions that made it.
+create table if not exists strategist_reports (
+  id text primary key,
+  mode text not null,
+  market text not null,
+  period_from timestamptz not null,
+  period_to timestamptz not null,
+  data_quality_score integer not null default 0,
+  facts_hash text not null,
+  rules_version text not null,
+  prompt_version text,
+  model text,
+  report jsonb not null,
+  created_at timestamptz not null default now(),
+  created_by text
+);
+
+create index if not exists strategist_reports_recent_idx
+  on strategist_reports (market, created_at desc);
+
+-- Plans generated from a report.
+create table if not exists strategist_plans (
+  id text primary key,
+  market text not null,
+  period text not null check (period in ('week', 'month')),
+  starts_on date not null,
+  ends_on date not null,
+  report_id text references strategist_reports (id) on delete set null,
+  objectives jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists strategist_plans_active_idx
+  on strategist_plans (market, starts_on desc);
+
+-- Strategist chat history (replaces the browser's in-memory history).
+create table if not exists strategist_chat_messages (
+  id text primary key,
+  market text not null,
+  role text not null check (role in ('user', 'assistant')),
+  body text not null,
+  fact_refs text[] not null default '{}',
+  created_at timestamptz not null default now()
+);

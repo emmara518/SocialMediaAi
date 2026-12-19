@@ -72,11 +72,13 @@ async function main(): Promise<void> {
   for (const expected of [
     'activities', 'auth_sessions', 'conversations', 'customers', 'knowledge_entries',
     'messages', 'meta_connections', 'meta_sessions', 'notifications', 'oauth_states', 'order_items',
+    'product_costs', 'competitor_prices', 'carrier_rates', 'goals', 'strategist_reports',
+    'strategist_plans', 'strategist_chat_messages',
     'orders', 'product_prices', 'products', 'settings', 'users', 'webhook_events',
   ]) {
     check(`table ${expected}`, names.includes(expected));
   }
-  check('schema is re-runnable', names.length === 17, `got ${names.length} tables`);
+  check('schema is re-runnable', names.length === 24, `got ${names.length} tables`);
   const messageColumns = await db.query<{ column_name: string }>(
     `select column_name from information_schema.columns
       where table_name = 'messages' and column_name = 'attachment'`
@@ -265,6 +267,97 @@ async function main(): Promise<void> {
     await meta.recordWebhookEvent({ id: 'mid-9', channel: 'facebook', senderId: 'psid-9', senderName: 'x', text: 'y', timestamp: '00:00', recipientId: 'page-1' });
     return (await meta.getRecordedWebhookEvents()).filter((event) => event.id === 'mid-9').length === 1;
   })());
+
+  console.log('strategist metrics (deterministic, no LLM)');
+  const metrics = await import('../server/strategist/metrics.ts');
+
+  // Fixed dataset, hand-computed expectations (spec acceptance test 1).
+  await query(
+    `insert into customers (id, name, phone, market, segment) values ('cust-m', 'عميل قياس', '', 'EG', 'retail')
+     on conflict (id) do nothing`
+  );
+  const insertOrder = async (
+    id: string,
+    overrides: {
+      payment: string;
+      cod: string;
+      shippingCost: number;
+      units: number;
+      unitCost: number | null;
+    }
+  ) => {
+    await query(
+      `insert into orders (id, status, customer_id, market, pricing_tier, payment_method, cod_status,
+                           goods_total, discount_amount, shipping_charged, shipping_cost, cod_fee,
+                           order_total, created_at, delivered_at)
+       values ($1, 'delivered', 'cust-m', 'EG', 'retail', $2, $3, $4, 0, 50, $5, 10, $6, '2020-01-15T10:00:00Z', '2020-01-16T10:00:00Z')`,
+      [id, overrides.payment, overrides.cod, overrides.units * 100, overrides.shippingCost, overrides.units * 100 + 50]
+    );
+    await query(
+      `insert into order_items (order_id, position, product_id, product_name, product_image, size, quantity, unit_price, unit_cost)
+       values ($1, 0, 'prod-degreaser', 'مزيل الدهون', '', '1 لتر', $2, 100, $3)`,
+      [id, overrides.units, overrides.unitCost]
+    );
+  };
+
+  // 12 collected + 4 refused: big enough for every sample gate.
+  for (let i = 1; i <= 12; i += 1) {
+    await insertOrder(`m-${i}`, { payment: 'cod', cod: 'collected', shippingCost: 80, units: 10, unitCost: 60 });
+  }
+  for (let i = 1; i <= 4; i += 1) {
+    await insertOrder(`m-r${i}`, { payment: 'cod', cod: 'refused', shippingCost: 80, units: 10, unitCost: 60 });
+  }
+
+  const computed = await metrics.computeMetrics({
+    market: 'EG',
+    from: new Date('2020-01-01T00:00:00Z'),
+    to: new Date('2020-02-01T00:00:00Z'),
+  });
+  const f = computed.facts;
+  check('collected revenue matches the hand calculation', f['m_revenue']?.value === 12600, `got ${f['m_revenue']?.value}`);
+  check('AOV matches', f['m_aov']?.value === 1050, `got ${f['m_aov']?.value}`);
+  check('COGS matches', f['m_gross_margin']?.inputs.includes('cogs:7200'), JSON.stringify(f['m_gross_margin']?.inputs));
+  check('gross margin matches', f['m_gross_margin']?.value === 4320, `got ${f['m_gross_margin']?.value}`);
+  check('margin percentage matches', f['m_gross_margin_pct']?.value === 0.3429, `got ${f['m_gross_margin_pct']?.value}`);
+  check('committed revenue excludes collected orders', f['m_committed_revenue']?.value === 0);
+  check('shipping leak matches', f['m_shipping_leak']?.value === 360, `got ${f['m_shipping_leak']?.value}`);
+  check('refusal rate matches', f['m_refusal_rate']?.value === 0.25, `got ${f['m_refusal_rate']?.value}`);
+  check('refusal cost counts both legs', f['m_refusal_cost']?.value === 640, `got ${f['m_refusal_cost']?.value}`);
+  check('no conversations in this window hides conversion', f['m_conversation_conversion']?.available === false);
+
+  // Coverage gate: strip costs from 30% of the units -> margin must be
+  // unavailable with a reason, never zero (spec acceptance test 3).
+  await query(`update order_items set unit_cost = null where order_id in ('m-1', 'm-2', 'm-3', 'm-4', 'm-5')`);
+  const gated = await metrics.computeMetrics({
+    market: 'EG',
+    from: new Date('2020-01-01T00:00:00Z'),
+    to: new Date('2020-02-01T00:00:00Z'),
+  });
+  check('margin is hidden when cost coverage is too low', gated.facts['m_gross_margin']?.available === false);
+  check(
+    'the hidden margin says why',
+    String(gated.facts['m_gross_margin']?.unavailableReason).includes('٪'),
+    String(gated.facts['m_gross_margin']?.unavailableReason)
+  );
+  check('data quality drops with missing costs', (gated.dataQuality.score ?? 100) < 100);
+
+  // Small sample: 6 COD orders -> the rate is hidden, not estimated.
+  await query(`delete from order_items where order_id like 'm-%'`);
+  await query(`delete from orders where id like 'm-%'`);
+  for (let i = 1; i <= 6; i += 1) {
+    await insertOrder(`m-s${i}`, { payment: 'cod', cod: i === 1 ? 'refused' : 'collected', shippingCost: 50, units: 1, unitCost: 40 });
+  }
+  const small = await metrics.computeMetrics({
+    market: 'EG',
+    from: new Date('2020-01-01T00:00:00Z'),
+    to: new Date('2020-02-01T00:00:00Z'),
+  });
+  check(
+    'a small sample hides the refusal rate',
+    small.facts['m_refusal_rate']?.available === false &&
+      String(small.facts['m_refusal_rate']?.unavailableReason).includes('6'),
+    JSON.stringify(small.facts['m_refusal_rate'])
+  );
 
   console.log('inbox loop');
   const { setGraphSender } = await import('../server/meta/graph.ts');
