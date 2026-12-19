@@ -412,7 +412,6 @@ export function IntegrationsSettingsScreen() {
               ) : (
                 <p className="text-sm text-[#6B6580] leading-relaxed">
                   لسه مفيش رسائل واصلة. أول ما حد يبعتلك هتظهر هنا
-                  ستظهر الرسائل الواردة هنا فوراً.
                 </p>
               )}
             </section>

@@ -11,6 +11,9 @@ export function FloatingAiButton() {
     'strategist_report',
     'conversation_detail',
     'order_detail',
+    // The settings screen is a list of cards; a floating shortcut only sits on
+    // top of them.
+    'settings',
   ];
 
   if (drawerOpen || hiddenScreens.includes(route.screen)) {
