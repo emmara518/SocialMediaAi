@@ -466,9 +466,9 @@ export function ConversationDetailScreen({
       </div>
 
       {/* Quick Actions & Composer */}
-      <div className="shrink-0 bg-white border-t border-[var(--luster-border)] px-3 pt-2.5 pb-3 pb-safe space-y-2.5">
+      <div className="shrink-0 bg-white border-t border-[var(--luster-border)] px-3 pt-2.5 pb-[calc(14px+env(safe-area-inset-bottom,0px))] space-y-2.5">
         {/* Quick Actions Chips matching Reference Screen 3 */}
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
             onClick={() => setProductsPickerOpen(true)}

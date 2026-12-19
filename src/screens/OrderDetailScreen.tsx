@@ -232,7 +232,7 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
                 السوق والعملة
               </span>
               <span className="text-base font-bold text-[#1A1625]">
-                {market.flag} {market.label} ({market.currencySymbol} ·{' '}
+                {market.label} ({market.currencySymbol} ·{' '}
                 {tierMeta.label})
               </span>
             </div>

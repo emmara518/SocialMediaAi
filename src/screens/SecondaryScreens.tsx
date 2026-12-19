@@ -71,7 +71,7 @@ export function PricingScreen() {
                     : 'text-[#5B556B]'
                 }`}
               >
-                {MARKET_META[m].flag} {MARKET_META[m].label} (
+                {MARKET_META[m].label} (
                 {MARKET_META[m].currencySymbol})
               </button>
             ))}

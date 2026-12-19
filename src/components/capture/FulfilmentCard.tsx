@@ -62,7 +62,10 @@ export function FulfilmentCard({
         </div>
       </div>
 
-      <p className="text-[11px] font-bold text-[#524C63] mt-3">حالة الدفع عند الاستلام</p>
+      <p className="text-[10px] font-bold text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] rounded-full px-2 py-0.5 inline-block mt-2.5">
+        افتراض: حالة التحصيل بتتسجّل يدوي من شركة الشحن
+      </p>
+      <p className="text-[11px] font-bold text-[#524C63] mt-2">حالة الدفع عند الاستلام</p>
       <div className="grid grid-cols-4 gap-1.5 mt-1.5">
         {COD_STATUS.map((option) => (
           <button

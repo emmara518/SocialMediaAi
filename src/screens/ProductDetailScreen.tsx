@@ -193,7 +193,7 @@ export function ProductDetailScreen({ productId }: { productId: string }) {
                       : 'text-[#5B556B]'
                   }`}
                 >
-                  {MARKET_META[mkt].flag} {MARKET_META[mkt].label} (
+                  {MARKET_META[mkt].label} (
                   {MARKET_META[mkt].currencySymbol})
                 </button>
               ))}

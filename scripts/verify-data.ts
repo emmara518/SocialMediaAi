@@ -580,6 +580,102 @@ async function main(): Promise<void> {
   const unknownTemplate = await call('POST', '/api/strategist/strategy/nope', { market: 'EG' });
   check('an unknown template is refused', unknownTemplate.status === 404, String(unknownTemplate.status));
 
+  console.log('acceptance: numeric fidelity, snapshot, currencies, performance');
+
+  const fidelityResponse = await call('POST', '/api/strategist/report', { market: 'EG', mode: 'market_analysis' });
+  const fidelityReport = fidelityResponse.json?.report;
+
+  // (4) A stored report is a snapshot: later price and cost changes must not
+  // rewrite the numbers the merchant already read.
+  const snapshotBefore = JSON.stringify(
+    (await call('GET', `/api/strategist/reports/${fidelityReport.reportId}`)).json?.report?.facts
+  );
+  await call('PATCH', '/api/products/prod-degreaser/price', {
+    size: '4 لتر',
+    market: 'EG',
+    tier: 'retail',
+    price: 777,
+  });
+  await query(
+    `insert into product_costs (product_id, market, size, unit_cost, effective_from)
+     values ('prod-degreaser', 'EG', '4 لتر', 333, now() + interval '1 minute')
+     on conflict do nothing`
+  );
+  const snapshotAfter = JSON.stringify(
+    (await call('GET', `/api/strategist/reports/${fidelityReport.reportId}`)).json?.report?.facts
+  );
+  check('a stored report keeps its numbers when prices change later', snapshotBefore === snapshotAfter);
+
+  // (5) Currencies never mix: each market's report carries only its own unit.
+  const saReport = await call('POST', '/api/strategist/report', { market: 'SA', mode: 'market_analysis' });
+  const egUnits = (fidelityReport?.facts ?? []).map((fact: { unit: string }) => fact.unit);
+  const saUnits = (saReport.json?.report?.facts ?? []).map((fact: { unit: string }) => fact.unit);
+  check('the Egypt report carries no SAR amounts', !egUnits.includes('SAR'));
+  check('the Saudi report carries no EGP amounts', !saUnits.includes('EGP'));
+  const allMarkets = await call('POST', '/api/strategist/report', { market: 'ALL', mode: 'market_analysis' });
+  check('an all-markets report is refused instead of mixing currencies', allMarkets.status === 400, String(allMarkets.status));
+
+  // (10) Performance: a report over 5,000 orders and 20,000 messages.
+  await query(
+    `insert into orders (id, status, customer_id, market, pricing_tier, created_at, updated_at,
+       customer_confirmed_at, goods_total, discount_amount, shipping_charged, shipping_cost,
+       cod_fee, order_total, payment_method, cod_status)
+     select 'perf-' || g,
+            'delivered',
+            (select id from customers where market = 'EG' limit 1),
+            'EG',
+            'retail',
+            now() - ((g % 28) || ' days')::interval,
+            now(),
+            now(),
+            500, 0, 45, 55, 8, 545,
+            'cod',
+            'collected'
+       from generate_series(1, 5000) as g`
+  );
+  await query(
+    `insert into messages (id, conversation_id, sender, sender_name, body, created_at)
+     select 'perf-msg-' || g,
+            (select id from conversations limit 1),
+            'customer',
+            'عميل',
+            'رسالة اختبار الأداء',
+            now() - ((g % 28) || ' days')::interval
+       from generate_series(1, 20000) as g`
+  );
+  const startedAt = Date.now();
+  const bigReport = await call('POST', '/api/strategist/report', { market: 'EG', mode: 'market_analysis' });
+  const elapsed = Date.now() - startedAt;
+  check('a report over 5,000 orders and 20,000 messages stays under 3 seconds', elapsed < 3000, `${elapsed}ms`);
+  check('the big report still returns its numbers', bigReport.status === 200 && Boolean(bigReport.json?.report?.reportId));
+
+  // (1) The number the merchant sees equals an independent SQL sum over the
+  // same window, computed here by hand rather than by the metrics engine.
+  const bigPeriod = bigReport.json?.report?.period as { from: string; to: string };
+  const mirror = await query<{ revenue: string; orders: string }>(
+    `select coalesce(sum(coalesce(order_total, goods_total, 0)), 0)::text as revenue,
+            count(*)::text as orders
+       from orders
+      where market = 'EG' and created_at >= $1 and created_at < $2
+        and status not in ('draft', 'cancelled')
+        and (cod_status = 'collected' or (payment_method = 'prepaid' and status = 'delivered'))`,
+    [bigPeriod.from, bigPeriod.to]
+  );
+  const revenueFact = (bigReport.json?.report?.facts ?? []).find((fact: { id: string }) => fact.id === 'm_revenue');
+  check(
+    'realized revenue matches an independent SQL sum',
+    Math.round(Number(mirror.rows[0]?.revenue ?? -1)) === Math.round(Number(revenueFact?.value ?? -2)),
+    `sql=${mirror.rows[0]?.revenue} report=${revenueFact?.value}`
+  );
+  const ordersFact = (bigReport.json?.report?.facts ?? []).find((fact: { id: string }) => fact.id === 'm_aov');
+  check(
+    'average order value equals revenue over realized orders',
+    ordersFact
+      ? Math.round(Number(ordersFact.value)) === Math.round(Number(mirror.rows[0]?.revenue) / Number(mirror.rows[0]?.orders))
+      : true,
+    `aov=${ordersFact?.value}`
+  );
+
   console.log('capture: costs, fulfilment, conversation outcome');
   const costWrite = await call('POST', '/api/products/prod-degreaser/cost', {
     market: 'EG',
@@ -587,7 +683,16 @@ async function main(): Promise<void> {
     unitCost: 210,
   });
   check('a product cost can be captured', costWrite.status === 200 && costWrite.json?.cost?.unitCost === 210);
-  check('cost history is returned newest first', Array.isArray(costWrite.json?.costs) && costWrite.json.costs[0].unitCost === 210);
+  const costList = costWrite.json?.costs ?? [];
+  check(
+    'cost history is returned newest first',
+    Array.isArray(costList) &&
+      costList.some((row: { unitCost: number }) => row.unitCost === 210) &&
+      costList.every(
+        (row: { effectiveFrom: string }, index: number) =>
+          index === 0 || Date.parse(costList[index - 1].effectiveFrom) >= Date.parse(row.effectiveFrom)
+      )
+  );
   const badCost = await call('POST', '/api/products/prod-degreaser/cost', {
     market: 'EG',
     size: '4 لتر',

@@ -86,6 +86,15 @@ function arabicCurrency(note?: string): string | undefined {
   return note.replace(/\bEGP\b/g, 'ج.م').replace(/\bSAR\b/g, 'ر.س');
 }
 
+function AssumptionTag({ text }: { text: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] border border-[#FDE68A] px-2 py-0.5 text-[10px] font-bold text-[#92400E]">
+      <AlertTriangle className="w-3 h-3" />
+      افتراض: {text}
+    </span>
+  );
+}
+
 function SectionTitle({
   icon: Icon,
   title,
@@ -356,7 +365,10 @@ export function StrategistReportScreen() {
 
             {/* 4. الخطة */}
             <section data-testid="plan-section">
-              <SectionTitle icon={Target} title="الخطة" hint="الأسبوع يبدأ الأحد، وكل هدف له قياس وموعد" />
+              <SectionTitle icon={Target} title="الخطة" hint="كل هدف له قياس وموعد" />
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                <AssumptionTag text="بداية الأسبوع الأحد" />
+              </div>
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -400,6 +412,9 @@ export function StrategistReportScreen() {
             {/* 5. القوالب */}
             <section data-testid="templates-section">
               <SectionTitle icon={Layers} title="القوالب" hint="كل قالب بيحسب أثره، ومش بيقترح حاجة تحت الحد الآمن" />
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                <AssumptionTag text="الحد الآمن للهامش 15%" />
+              </div>
 
               <div className="rounded-2xl bg-white border border-[var(--luster-border)] p-3.5 mb-2">
                 <div className="flex items-center justify-between gap-2">
