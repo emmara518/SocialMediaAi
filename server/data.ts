@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { safeRouter } from './http.ts';
 import type { Request, Response } from 'express';
 import { many, one, query, withTransaction } from './db.ts';
 import type { DbExecutor } from './db.ts';
@@ -885,7 +886,7 @@ export async function setConversationOutcome(input: {
 }
 
 export function createDataRouter(): Router {
-  const router = Router();
+  const router = safeRouter();
 
   router.get('/bootstrap', async (_req: Request, res: Response) => {
     res.json(await getBootstrap());

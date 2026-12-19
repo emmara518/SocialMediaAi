@@ -38,6 +38,7 @@ import {
 } from './server/auth.ts';
 import { assertDatabaseReady, isDbConfigured } from './server/db.ts';
 import { createDataRouter } from './server/data.ts';
+import { errorHandler } from './server/http.ts';
 import { createStrategistRouter } from './server/strategist/routes.ts';
 import { ingestIncomingMessage } from './server/inbox.ts';
 import { syncConnectionsFromSession } from './server/connections.ts';
@@ -1542,6 +1543,9 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
     }
   });
 
+  // Any async route that throws lands here instead of killing the process.
+  app.use(errorHandler);
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1559,6 +1563,12 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
 
   return app;
 }
+
+// A rejected promise that escaped every wrapper is logged, not fatal: one bad
+// request must not take the panel down for the merchant.
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason instanceof Error ? reason.message : reason);
+});
 
 async function startServer(): Promise<void> {
   if (!isDbConfigured()) {

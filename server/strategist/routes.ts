@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { safeRouter } from '../http.ts';
 import type { Request, Response } from 'express';
 import type { MarketCode } from '../../src/types/luster.ts';
 import { buildReport, compareReport, getReport, listReports, saveReport } from './report.ts';
@@ -29,7 +30,7 @@ function asDate(value: unknown): Date | undefined {
 }
 
 export function createStrategistRouter(): Router {
-  const router = Router();
+  const router = safeRouter();
 
   router.post('/report', async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;

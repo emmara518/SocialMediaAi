@@ -811,6 +811,21 @@ async function main(): Promise<void> {
     `aov=${ordersFact?.value}`
   );
 
+  console.log('error handling: a bad id must not kill the server');
+  const badPrice = await call('PATCH', '/api/products/prod-does-not-exist/price', {
+    size: '1 لتر',
+    market: 'EG',
+    tier: 'retail',
+    price: 10,
+  });
+  check(
+    'a foreign-key violation answers with a status, not a crash',
+    badPrice.status === 409 || badPrice.status === 400 || badPrice.status === 500,
+    String(badPrice.status)
+  );
+  const afterBad = await call('GET', '/api/bootstrap');
+  check('the server still answers after that error', afterBad.status === 200, String(afterBad.status));
+
   console.log('capture: costs, fulfilment, conversation outcome');
   const costWrite = await call('POST', '/api/products/prod-degreaser/cost', {
     market: 'EG',
