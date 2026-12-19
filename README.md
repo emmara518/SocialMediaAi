@@ -6,7 +6,7 @@
 
 - **الواجهة:** React 19 + Vite + Tailwind 4 + lucide + react-hook-form
 - **الخادم:** Express 4 في `server.ts` (يخدم الـAPI، وفي الإنتاج يخدم `dist/` أيضاً)
-- **الذكاء الاصطناعي:** `@google/genai` — موديل `gemini-4-hydrogen`
+- **الذكاء الاصطناعي:** `@google/genai` — موديل `gemini-2.5-flash`
 - **قاعدة البيانات:** Postgres (Supabase) عبر `pg` — المخطط في `server/schema.sql`
 
 ## النشر
@@ -40,7 +40,7 @@ npm run dev               # http://localhost:3000
 | `ADMIN_EMAIL` + `ADMIN_PASSWORD` | نعم | حساب الإدارة الوحيد؛ يُنشأ عند الإقلاع لو مش موجود، والباسورد بيتغيّر بأمر صريح بس (`scripts/set-admin-password.ts`) — 10 أحرف على الأقل |
 | `ALLOW_WEAK_ADMIN_PASSWORD` | للمعاينة | `true` بيسمح بباسورد أقصر من 10 أحرف. مطلوب لدخول المعاينة المؤقت بس — **لازم يترجع فاضي/`false` مع تغيير الباسورد قبل مشاركة اللينك** |
 | `AI_PROVIDER` | نعم | `gemini` أو `openrouter` أو `groq` — كل نداءات الذكاء الاصطناعي تعدي على adapter واحد |
-| `AI_MODEL` | نعم | موديل المزوّد المختار (افتراضي `gemini-4-hydrogen` لـgemini) |
+| `AI_MODEL` | نعم | موديل المزوّد المختار (افتراضي `gemini-2.5-flash` لـgemini) |
 | `GEMINI_API_KEY` / `OPENROUTER_API_KEY` / `GROQ_API_KEY` | للذكاء الاصطناعي | مفتاح المزوّد المختار. من غيره اللوحة تعمل والردود الآلية تتوقف برسالة واضحة |
 | `SESSION_SECRET` | نعم | 16 حرفاً على الأقل؛ يشتق المفتاح الذي يشفّر توكنات ميتا المخزّنة |
 | `META_APP_ID` + `META_APP_SECRET` | للربط | OAuth ميتا وتحقّق توقيع الويب هوك |

@@ -57,7 +57,9 @@ export function readAiConfig(): AiConfig | null {
   const apiKey = (process.env[KEY_ENV[provider]] || '').trim();
   if (!apiKey) return null;
 
-  const model = (process.env['AI_MODEL'] || (provider === 'gemini' ? 'gemini-4-hydrogen' : '')).trim();
+  // The default has to be a model the provider actually serves: a made-up name
+  // turns every call into a 404 from Google even when the key is fine.
+  const model = (process.env['AI_MODEL'] || (provider === 'gemini' ? 'gemini-2.5-flash' : '')).trim();
   if (!model) {
     throw new Error(`AI_MODEL must be set when AI_PROVIDER=${provider}.`);
   }
