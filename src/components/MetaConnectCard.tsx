@@ -42,14 +42,14 @@ interface Copy {
   body: string;
   action?: 'connect' | 'reconnect' | 'disconnect' | 'wait' | 'none';
   actionLabel?: string;
-  tone: 'idle' | 'busy' | 'ok' | 'warn';
+  tone: 'idle' | 'busy' | 'ok' | 'warn' | 'quiet';
 }
 
 const COPY: Record<MetaConnectState, Copy> = {
   not_configured: {
     title: 'الربط مش متاح دلوقتي',
     body: 'مش محتاج تعمل حاجة.',
-    tone: 'warn',
+    tone: 'quiet',
   },
   failed: {
     title: 'الربط مكتملش',
@@ -99,21 +99,37 @@ interface Props {
   status: MetaIntegrationsStatus | null;
   connecting: boolean;
   failed?: boolean;
+  channels?: { facebook: boolean; instagram: boolean; whatsapp: boolean };
   onConnect: () => void;
   onDisconnect: () => void;
 }
 
-export function MetaConnectCard({ status, connecting, failed, onConnect, onDisconnect }: Props) {
+export function MetaConnectCard({
+  status,
+  connecting,
+  failed,
+  channels,
+  onConnect,
+  onDisconnect,
+}: Props) {
   const state = metaConnectState(status, connecting, Boolean(failed));
   const copy = COPY[state];
   const connected = state === 'connected';
 
+  // Orange and purple both mean "there is something for you to do". When there
+  // is nothing to do, the card is quiet: no colour shouting at the operator.
   const shell =
     copy.tone === 'ok'
       ? 'from-[#065F46] via-[#047857] to-[#10B981]'
-      : copy.tone === 'warn'
-        ? 'from-[#7C2D12] via-[#B45309] to-[#F59E0B]'
-        : 'from-[#5B21B6] via-[#6D28D9] to-[#8B5CF6]';
+      : copy.tone === 'quiet'
+        ? 'from-[#F3F4F6] via-[#EDEBF3] to-[#E7E4F0]'
+        : copy.tone === 'warn'
+          ? 'from-[#7C2D12] via-[#B45309] to-[#F59E0B]'
+          : 'from-[#5B21B6] via-[#6D28D9] to-[#8B5CF6]';
+
+  const quiet = copy.tone === 'quiet';
+  const textMain = quiet ? 'text-[#1A1625]' : 'text-white';
+  const textSub = quiet ? 'text-[#5B556B]' : 'text-white/95';
 
   const primary = () => {
     if (copy.action === 'connect' || copy.action === 'reconnect') onConnect();
@@ -122,16 +138,43 @@ export function MetaConnectCard({ status, connecting, failed, onConnect, onDisco
 
   return (
     <section
-      className={`rounded-[22px] bg-gradient-to-l ${shell} p-5 text-white shadow-[var(--luster-shadow-hero)] space-y-3`}
+      className={`rounded-[22px] bg-gradient-to-l ${shell} p-5 ${textMain} shadow-[var(--luster-shadow-hero)] space-y-3`}
     >
       <div className="flex items-center gap-2.5">
-        <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+        <div
+          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+            quiet ? 'bg-white text-[#6D28D9]' : 'bg-white/15'
+          }`}
+        >
           {connected ? <CheckCircle2 className="w-5 h-5" /> : <Facebook className="w-5 h-5" />}
         </div>
         <h2 className="text-lg font-extrabold">{copy.title}</h2>
       </div>
 
-      <p className="text-sm text-white/95 leading-relaxed">{copy.body}</p>
+      <p className={`text-sm leading-relaxed ${textSub}`}>{copy.body}</p>
+
+      {channels && (
+        <div className="flex flex-wrap gap-2">
+          {[
+            { key: 'facebook', label: 'فيسبوك', on: channels.facebook },
+            { key: 'instagram', label: 'إنستجرام', on: channels.instagram },
+            { key: 'whatsapp', label: 'واتساب', on: channels.whatsapp },
+          ].map((channel) => (
+            <span
+              key={channel.key}
+              className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                channel.on
+                  ? 'bg-[#DCFCE7] text-[#15803D]'
+                  : quiet
+                    ? 'bg-white/70 text-[#6B6580]'
+                    : 'bg-white/15 text-white/90'
+              }`}
+            >
+              {channel.label} {channel.on ? '✓' : '—'}
+            </span>
+          ))}
+        </div>
+      )}
 
       {copy.action && copy.action !== 'none' && (
         <button

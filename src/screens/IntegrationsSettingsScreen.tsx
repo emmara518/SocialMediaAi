@@ -297,7 +297,7 @@ export function IntegrationsSettingsScreen() {
         </button>
       </header>
 
-      <main className="px-4 pt-3 space-y-4">
+      <main className="px-4 pt-3 pb-[120px] space-y-4">
         {error && (
           <ErrorBanner
             message={error}
@@ -320,9 +320,33 @@ export function IntegrationsSettingsScreen() {
               status={status}
               connecting={connecting}
               failed={connectFailed}
+              channels={{
+                facebook: (status?.pages.length ?? 0) > 0,
+                instagram: Boolean(linkedInstagram),
+                whatsapp: Boolean(status?.whatsappConnected),
+              }}
               onConnect={handleConnectMeta}
               onDisconnect={handleDisconnect}
             />
+
+            {status && status.metaConnected && status.pages.length > 0 && (
+              <section className="bg-white rounded-[20px] p-4 border border-[var(--luster-border)] shadow-[var(--luster-shadow-card)] space-y-2">
+                <label className="block text-sm font-bold text-[#5B556B]">
+                  الصفحة اللي بتستقبل الرسايل وتنشر:
+                </label>
+                <select
+                  value={status.selectedPageId ?? ''}
+                  onChange={(e) => handleSelectPage(e.target.value)}
+                  className="w-full h-12 rounded-xl border border-[var(--luster-border-strong)] px-3 text-base bg-[#FAF9FE]"
+                >
+                  {status.pages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </section>
+            )}
 
             {/* Quick Shortcut to Comments & Publishing */}
             <button
@@ -339,167 +363,12 @@ export function IntegrationsSettingsScreen() {
                     التعليقات ونشر البوستات
                   </p>
                   <p className="text-xs text-[#6B6580] mt-0.5 leading-relaxed">
-                    الرد على تعليقات فيسبوك وإنستجرام والنشر في الصفحة والجروبات
+                    الرد على تعليقات فيسبوك وإنستجرام والنشر في صفحتك
                   </p>
                 </div>
               </div>
               <ChevronLeft className="w-5 h-5 text-[#6D28D9] shrink-0" />
             </button>
-
-            {/* Facebook Pages Card */}
-            <section className="bg-white rounded-[20px] p-4 border border-[var(--luster-border)] shadow-[var(--luster-shadow-card)] space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-11 h-11 rounded-xl bg-[#EFF6FF] text-[#1877F2] flex items-center justify-center shrink-0">
-                    <Facebook className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-extrabold text-[#1A1625]">
-                      صفحات فيسبوك (Facebook Pages)
-                    </h3>
-                    <p className="text-xs text-[#6B6580]">
-                      رسائل الماسنجر، التعليقات، ونشر البوستات
-                    </p>
-                  </div>
-                </div>
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
-                    status && status.pages.length > 0
-                      ? 'bg-[#DCFCE7] text-[#15803D]'
-                      : 'bg-[#F3F4F6] text-[#6B7280]'
-                  }`}
-                >
-                  {status && status.pages.length > 0
-                    ? `${status.pages.length} صفحة`
-                    : 'غير مربوط'}
-                </span>
-              </div>
-
-              {status && status.pages.length > 0 ? (
-                <div className="space-y-2">
-                  <label className="block text-sm font-bold text-[#5B556B]">
-                    الصفحة النشطة لاستقبال المحادثات والنشر:
-                  </label>
-                  <select
-                    value={status.selectedPageId ?? ''}
-                    onChange={(e) => handleSelectPage(e.target.value)}
-                    className="w-full h-12 rounded-xl border border-[var(--luster-border-strong)] px-3 text-base bg-[#FAF9FE]"
-                  >
-                    {status.pages.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.id})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <p className="text-sm text-[#6B6580] bg-[#FAF9FE] p-3.5 rounded-xl border border-[var(--luster-border)] leading-relaxed">
-                  اضغط «ربط حساب Meta» أعلاه لمنح صلاحية صفحات فيسبوك واختيار صفحة
-                  LUSTER الرسمية.
-                </p>
-              )}
-            </section>
-
-            {/* Instagram Business Card */}
-            <section className="bg-white rounded-[20px] p-4 border border-[var(--luster-border)] shadow-[var(--luster-shadow-card)] space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-11 h-11 rounded-xl bg-[#FDF2F8] text-[#E1306C] flex items-center justify-center shrink-0">
-                    <Instagram className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-extrabold text-[#1A1625]">
-                      إنستجرام للأعمال (Instagram DM)
-                    </h3>
-                    <p className="text-xs text-[#6B6580]">
-                      رسائل الدايركت، التعليقات، والنشر
-                    </p>
-                  </div>
-                </div>
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
-                    linkedInstagram
-                      ? 'bg-[#DCFCE7] text-[#15803D]'
-                      : 'bg-[#F3F4F6] text-[#6B7280]'
-                  }`}
-                >
-                  {linkedInstagram ? 'متصل' : 'غير مربوط'}
-                </span>
-              </div>
-
-              {linkedInstagram ? (
-                <div className="p-3.5 rounded-xl bg-[#FAF9FE] border border-[var(--luster-border)] flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-extrabold text-[#1A1625]">
-                      {linkedInstagram.name || 'حساب إنستجرام مرتبط'}
-                    </p>
-                    <p dir="ltr" className="text-sm text-[#6D28D9] font-bold">
-                      @{linkedInstagram.username || linkedInstagram.id}
-                    </p>
-                  </div>
-                  <span className="text-xs font-bold text-[#15803D]">
-                    مربوط بصفحة {selectedPage?.name}
-                  </span>
-                </div>
-              ) : (
-                <p className="text-sm text-[#6B6580] bg-[#FAF9FE] p-3.5 rounded-xl border border-[var(--luster-border)] leading-relaxed">
-                  يظهر حساب إنستجرام للأعمال تلقائياً عند ربط صفحة فيسبوك المتصلة
-                  به في Meta Business Suite.
-                </p>
-              )}
-            </section>
-
-            {/* WhatsApp Business Cloud API Card */}
-            <section className="bg-white rounded-[20px] p-4 border border-[var(--luster-border)] shadow-[var(--luster-shadow-card)] space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-11 h-11 rounded-xl bg-[#ECFDF5] text-[#16A34A] flex items-center justify-center shrink-0">
-                    <MessageCircle className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-extrabold text-[#1A1625]">
-                      واتساب للأعمال (Cloud API)
-                    </h3>
-                    <p className="text-xs text-[#6B6580]">
-                      استقبال وإرسال طلبات مصر والسعودية
-                    </p>
-                  </div>
-                </div>
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
-                    status?.whatsappConnected
-                      ? 'bg-[#DCFCE7] text-[#15803D]'
-                      : 'bg-[#FEF3C7] text-[#B45309]'
-                  }`}
-                >
-                  {status?.whatsappConnected ? 'متصل' : 'بانتظار الإعداد'}
-                </span>
-              </div>
-
-              {status && status.whatsappNumbers.length > 0 ? (
-                <div className="space-y-2">
-                  <label className="block text-sm font-bold text-[#5B556B]">
-                    رقم واتساب النشط:
-                  </label>
-                  <select
-                    value={status.selectedWhatsAppPhoneId ?? ''}
-                    onChange={(e) => handleSelectWhatsApp(e.target.value)}
-                    className="w-full h-12 rounded-xl border border-[var(--luster-border-strong)] px-3 text-base bg-[#FAF9FE]"
-                  >
-                    {status.whatsappNumbers.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.displayPhoneNumber}
-                        {w.verifiedName ? ` — ${w.verifiedName}` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <p className="text-sm text-[#6B6580] bg-[#FAF9FE] p-3.5 rounded-xl border border-[var(--luster-border)] leading-relaxed">
-                  الواتساب هيتفعّل تلقائيًا بعد الربط.
-                </p>
-              )}
-            </section>
 
             {/* Live Incoming Webhook Events */}
             <section className="bg-white rounded-[20px] p-4 border border-[var(--luster-border)] shadow-[var(--luster-shadow-card)] space-y-2.5">
