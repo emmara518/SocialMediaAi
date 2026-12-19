@@ -1,9 +1,8 @@
 import crypto from 'node:crypto';
+import { many, one, query } from './db.ts';
 
 const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const MAX_PENDING_STATES = 1000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const MAX_SESSIONS = 5000;
 const MAX_WEBHOOK_EVENTS = 50;
 
 export interface ConnectedFacebookPage {
@@ -51,21 +50,6 @@ export interface IncomingWebhookEvent {
   recipientId: string;
 }
 
-interface PendingStateEntry {
-  nonceHash: string;
-  expiresAt: number;
-}
-
-const globalStore = globalThis as typeof globalThis & {
-  __metaOAuthPendingStates?: Map<string, PendingStateEntry>;
-  __metaOAuthSessions?: Map<string, MetaSessionData>;
-  __metaWebhookEvents?: IncomingWebhookEvent[];
-};
-
-const pendingStates = (globalStore.__metaOAuthPendingStates ??= new Map());
-const sessions = (globalStore.__metaOAuthSessions ??= new Map());
-const webhookEvents = (globalStore.__metaWebhookEvents ??= []);
-
 export const STATE_COOKIE_NAME = 'oauth_state_nonce';
 export const SESSION_COOKIE_NAME = 'oauth_session';
 
@@ -97,100 +81,132 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-export function createOAuthState(): { state: string; nonce: string } {
-  const now = Date.now();
-  for (const [key, entry] of pendingStates.entries()) {
-    if (entry.expiresAt <= now) pendingStates.delete(key);
-  }
-  while (pendingStates.size >= MAX_PENDING_STATES) {
-    const oldestKey = pendingStates.keys().next().value;
-    if (!oldestKey) break;
-    pendingStates.delete(oldestKey);
-  }
+/**
+ * OAuth state, Meta sessions and webhook events live in Postgres.
+ * They used to sit in process memory, which lost the Meta link on every
+ * restart and made more than one instance impossible.
+ */
 
+export async function createOAuthState(): Promise<{ state: string; nonce: string }> {
+  await pruneExpiredMetaArtifacts();
   const state = crypto.randomBytes(32).toString('hex');
   const nonce = crypto.randomBytes(32).toString('hex');
-  pendingStates.set(state, {
-    nonceHash: sha256Hex(nonce),
-    expiresAt: now + STATE_TTL_MS,
-  });
+  await query(
+    'insert into oauth_states (state, nonce_hash, expires_at) values ($1, $2, $3)',
+    [state, sha256Hex(nonce), new Date(Date.now() + STATE_TTL_MS)]
+  );
   return { state, nonce };
 }
 
-export function consumeOAuthState(
+export async function consumeOAuthState(
   incomingState: string | undefined,
   cookieNonce: string | undefined
-): boolean {
+): Promise<boolean> {
   if (!incomingState || !cookieNonce) return false;
-  const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
-  pendingStates.delete(incomingState); // Single-use
-  if (entry.expiresAt <= Date.now()) return false;
 
-  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
-  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
+  const row = await one<{ nonce_hash: string; expired: boolean }>(
+    `delete from oauth_states
+      where state = $1
+      returning nonce_hash, (expires_at <= now()) as expired`,
+    [incomingState]
+  );
+  if (!row || row.expired) return false;
+
+  const expected = Buffer.from(row.nonce_hash, 'utf8');
+  const actual = Buffer.from(sha256Hex(cookieNonce), 'utf8');
   return (
-    expectedBuf.length === actualBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, actualBuf)
+    expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
   );
 }
 
-export function saveMetaSession(
+export async function saveMetaSession(
   sessionId: string,
   data: Omit<MetaSessionData, 'expiresAt'>
-): void {
-  const now = Date.now();
-  for (const [key, entry] of sessions.entries()) {
-    if (entry.expiresAt <= now) sessions.delete(key);
-  }
-  while (sessions.size >= MAX_SESSIONS) {
-    const oldestKey = sessions.keys().next().value;
-    if (!oldestKey) break;
-    sessions.delete(oldestKey);
-  }
-  sessions.set(sessionId, {
-    ...data,
-    expiresAt: now + SESSION_TTL_MS,
-  });
+): Promise<void> {
+  await query(
+    `insert into meta_sessions (id, data, expires_at)
+     values ($1, $2::jsonb, $3)
+     on conflict (id) do update set data = excluded.data, expires_at = excluded.expires_at`,
+    [sessionId, JSON.stringify(data), new Date(Date.now() + SESSION_TTL_MS)]
+  );
 }
 
-export function getMetaSession(
+export async function getMetaSession(
   sessionId: string | undefined
-): MetaSessionData | null {
+): Promise<MetaSessionData | null> {
   if (!sessionId) return null;
-  const entry = sessions.get(sessionId);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    sessions.delete(sessionId);
-    return null;
-  }
-  return entry;
+  const row = await one<{ data: Omit<MetaSessionData, 'expiresAt'>; expires_at: Date }>(
+    'select data, expires_at from meta_sessions where id = $1 and expires_at > now()',
+    [sessionId]
+  );
+  if (!row) return null;
+  return { ...row.data, expiresAt: new Date(row.expires_at).getTime() };
 }
 
-export function deleteMetaSession(sessionId: string | undefined): void {
-  if (sessionId) sessions.delete(sessionId);
+export async function deleteMetaSession(sessionId: string | undefined): Promise<void> {
+  if (!sessionId) return;
+  await query('delete from meta_sessions where id = $1', [sessionId]);
 }
 
-export function recordWebhookEvent(event: IncomingWebhookEvent): void {
-  webhookEvents.unshift(event);
-  if (webhookEvents.length > MAX_WEBHOOK_EVENTS) {
-    webhookEvents.length = MAX_WEBHOOK_EVENTS;
-  }
+export async function recordWebhookEvent(
+  event: IncomingWebhookEvent
+): Promise<void> {
+  await query(
+    `insert into webhook_events (id, channel, sender_id, sender_name, body, recipient_id)
+     values ($1, $2, $3, $4, $5, $6)
+     on conflict (id) do nothing`,
+    [event.id, event.channel, event.senderId, event.senderName, event.text, event.recipientId]
+  );
 }
 
-export function getRecordedWebhookEvents(): IncomingWebhookEvent[] {
-  return [...webhookEvents];
+export async function getRecordedWebhookEvents(): Promise<IncomingWebhookEvent[]> {
+  const rows = await many<{
+    id: string;
+    channel: IncomingWebhookEvent['channel'];
+    sender_id: string;
+    sender_name: string;
+    body: string;
+    recipient_id: string;
+    label: string;
+  }>(
+    `select id, channel, sender_id, sender_name, body, recipient_id,
+            to_char(received_at at time zone 'Africa/Cairo', 'HH24:MI') as label
+       from webhook_events
+      order by received_at desc
+      limit $1`,
+    [MAX_WEBHOOK_EVENTS]
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    channel: row.channel,
+    senderId: row.sender_id,
+    senderName: row.sender_name,
+    text: row.body,
+    timestamp: row.label,
+    recipientId: row.recipient_id,
+  }));
 }
 
+export async function pruneExpiredMetaArtifacts(): Promise<void> {
+  await query('delete from oauth_states where expires_at <= now()');
+  await query('delete from meta_sessions where expires_at <= now()');
+}
+
+/**
+ * Fail closed: without META_APP_SECRET there is no way to prove a webhook came
+ * from Meta, so every event is rejected. The previous version returned true
+ * when the secret was missing, which let anyone POST fake customer messages.
+ */
 export function verifyMetaWebhookSignature(
   rawBody: Buffer | undefined,
   signatureHeader: string | undefined,
   appSecret: string | undefined
 ): boolean {
   if (!appSecret) {
-    // Allow verification when META_APP_SECRET is not set only if signature absent,
-    // or enforce strictly when appSecret is configured.
-    return true;
+    console.error(
+      'Rejected Meta webhook: META_APP_SECRET is not configured, so the signature cannot be verified.'
+    );
+    return false;
   }
   if (!rawBody || !signatureHeader || !signatureHeader.startsWith('sha256=')) {
     return false;

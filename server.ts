@@ -21,11 +21,23 @@ import {
   saveMetaSession,
   verifyMetaWebhookSignature,
 } from './server/metaOAuth.ts';
+import {
+  pruneExpiredMetaArtifacts,
+} from './server/metaOAuth.ts';
 import type {
   ConnectedFacebookGroup,
   ConnectedFacebookPage,
   ConnectedWhatsAppNumber,
 } from './server/metaOAuth.ts';
+import {
+  ensureAdminUser,
+  handleLogin,
+  handleLogout,
+  handleMe,
+  pruneExpiredAuthSessions,
+  requireAuth,
+} from './server/auth.ts';
+import { assertDatabaseReady, isDbConfigured } from './server/db.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -226,7 +238,7 @@ async function fetchMetaConnectedAssets(userAccessToken: string): Promise<{
   return { pages, groups, whatsappNumbers };
 }
 
-async function startServer() {
+export async function createApp(): Promise<express.Express> {
   const app = express();
   app.set('trust proxy', 1);
   app.use(cookieParser());
@@ -239,8 +251,29 @@ async function startServer() {
     })
   );
 
+  // ---------------- ADMIN AUTH ----------------
+  app.post('/api/login', async (req: Request, res: Response) => {
+    await handleLogin(req, res);
+  });
+  app.post('/api/logout', async (req: Request, res: Response) => {
+    await handleLogout(req, res);
+  });
+  app.get('/api/me', async (req: Request, res: Response) => {
+    await handleMe(req, res);
+  });
+
+  // Every /api route is admin-only. The Meta webhook stays public because Meta
+  // calls it; it authenticates itself with the x-hub-signature-256 signature.
+  app.use('/api', async (req: Request, res: Response, next) => {
+    if (req.path.startsWith('/webhooks/')) {
+      next();
+      return;
+    }
+    await requireAuth(req, res, next);
+  });
+
   // ---------------- META OAUTH (FACEBOOK PAGES + INSTAGRAM + WHATSAPP) ----------------
-  app.get('/api/auth/meta/url', (_req: Request, res: Response) => {
+  app.get('/api/auth/meta/url', async (_req: Request, res: Response) => {
     const appId = process.env['META_APP_ID'];
     const appSecret = process.env['META_APP_SECRET'];
     if (!appId || !appSecret) {
@@ -251,7 +284,7 @@ async function startServer() {
       return;
     }
 
-    const { state, nonce } = createOAuthState();
+    const { state, nonce } = await createOAuthState();
     res.cookie(STATE_COOKIE_NAME, nonce, {
       ...STATE_COOKIE_OPTIONS,
       maxAge: 10 * 60 * 1000,
@@ -283,7 +316,7 @@ async function startServer() {
 
     res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_OPTIONS);
 
-    if (error || !code || !consumeOAuthState(state, stateNonce)) {
+    if (error || !code || !(await consumeOAuthState(state, stateNonce))) {
       res
         .status(400)
         .type('html')
@@ -323,7 +356,7 @@ async function startServer() {
 
       const assets = await fetchMetaConnectedAssets(tokenData.access_token);
       const sessionId = crypto.randomBytes(32).toString('hex');
-      saveMetaSession(sessionId, {
+      await saveMetaSession(sessionId, {
         userAccessToken: tokenData.access_token,
         pages: assets.pages,
         groups: assets.groups,
@@ -346,9 +379,9 @@ async function startServer() {
     }
   });
 
-  app.get('/api/integrations/meta/status', (req: Request, res: Response) => {
+  app.get('/api/integrations/meta/status', async (req: Request, res: Response) => {
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getMetaSession(sid);
+    const session = await getMetaSession(sid);
     const envWhatsappPhoneId = process.env['WHATSAPP_PHONE_NUMBER_ID'] || '';
     const envWhatsappToken = process.env['WHATSAPP_ACCESS_TOKEN'] || '';
     const envWhatsappReady = Boolean(envWhatsappPhoneId && envWhatsappToken);
@@ -389,18 +422,18 @@ async function startServer() {
         session?.selectedWhatsAppPhoneId ??
         whatsappNumbers[0]?.id ??
         (envWhatsappReady ? envWhatsappPhoneId : null),
-      recentWebhookEvents: getRecordedWebhookEvents(),
+      recentWebhookEvents: await getRecordedWebhookEvents(),
     });
   });
 
-  app.post('/api/integrations/meta/select', (req: Request, res: Response) => {
+  app.post('/api/integrations/meta/select', async (req: Request, res: Response) => {
     if (!isAllowedRequestOrigin(req.headers.origin)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
 
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getMetaSession(sid);
+    const session = await getMetaSession(sid);
     if (!session) {
       res.status(401).json({ error: 'يرجى ربط حساب Meta أولاً.' });
       return;
@@ -453,7 +486,7 @@ async function startServer() {
     }
 
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getMetaSession(sid);
+    const session = await getMetaSession(sid);
 
     try {
       if (channel === 'whatsapp') {
@@ -557,13 +590,13 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auth/meta/logout', (req: Request, res: Response) => {
+  app.post('/api/auth/meta/logout', async (req: Request, res: Response) => {
     if (!isAllowedRequestOrigin(req.headers.origin)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    deleteMetaSession(sid);
+    await deleteMetaSession(sid);
     res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
     res.json({ ok: true });
   });
@@ -571,7 +604,7 @@ async function startServer() {
   // ---------------- META SOCIAL: FETCH COMMENTS + REPLY + PUBLISH POSTS TO PAGE & GROUPS ----------------
   app.get('/api/social/posts', async (req: Request, res: Response) => {
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getMetaSession(sid);
+    const session = await getMetaSession(sid);
 
     if (!session) {
       res.json({
@@ -791,7 +824,7 @@ async function startServer() {
       }
 
       const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-      const session = getMetaSession(sid);
+      const session = await getMetaSession(sid);
       if (!session) {
         res.status(401).json({
           error:
@@ -879,7 +912,7 @@ async function startServer() {
     }
 
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getMetaSession(sid);
+    const session = await getMetaSession(sid);
     if (!session) {
       res.status(401).json({
         error:
@@ -1245,7 +1278,7 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
     res.sendStatus(403);
   });
 
-  app.post('/api/webhooks/meta', (req: Request, res: Response) => {
+  app.post('/api/webhooks/meta', async (req: Request, res: Response) => {
     const rawBody = (req as RequestWithRawBody).rawBody;
     const signature = req.headers['x-hub-signature-256'];
     const appSecret = process.env['META_APP_SECRET'];
@@ -1296,7 +1329,7 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
       for (const entry of payload.entry ?? []) {
         for (const evt of entry.messaging ?? []) {
           if (evt.message?.text) {
-            recordWebhookEvent({
+            await recordWebhookEvent({
               id: evt.message.mid || `meta-${Date.now()}`,
               channel,
               senderId: evt.sender?.id || 'unknown',
@@ -1319,7 +1352,7 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
               const matchedContact = contacts.find(
                 (c) => c.wa_id === msg.from
               );
-              recordWebhookEvent({
+              await recordWebhookEvent({
                 id: msg.id || `wa-${Date.now()}`,
                 channel: 'whatsapp',
                 senderId: msg.from || 'unknown',
@@ -1665,9 +1698,34 @@ ${historyText}
     });
   }
 
+  return app;
+}
+
+async function startServer(): Promise<void> {
+  if (!isDbConfigured()) {
+    throw new Error(
+      'MISSING_DATABASE_URL: set DATABASE_URL (Postgres). All application state lives in Postgres; there is no in-memory fallback.'
+    );
+  }
+  await assertDatabaseReady();
+  await ensureAdminUser();
+  await pruneExpiredAuthSessions();
+  await pruneExpiredMetaArtifacts();
+
+  const app = await createApp();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`LUSTER server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
-startServer();
+// On Vercel the Express app is exported from api/index.ts and the platform
+// owns the listener, so never call listen there.
+if (!process.env['VERCEL']) {
+  startServer().catch((error: unknown) => {
+    console.error(
+      'Failed to start LUSTER server:',
+      error instanceof Error ? error.message : error
+    );
+    process.exit(1);
+  });
+}
