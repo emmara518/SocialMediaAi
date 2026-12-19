@@ -55,21 +55,27 @@ const isProduction = process.env['NODE_ENV'] === 'production';
 const META_GRAPH_VERSION = 'v21.0';
 const META_AUTHORIZE_URL = `https://www.facebook.com/${META_GRAPH_VERSION}/dialog/oauth`;
 const META_TOKEN_URL = `https://graph.facebook.com/${META_GRAPH_VERSION}/oauth/access_token`;
-const META_SCOPES = [
+// The permission set the connect dialog asks for lives in one place: the
+// META_SCOPES env var (comma- or space-separated) when set, otherwise this
+// default. Only permissions the Meta app actually has approved belong here:
+// asking for one it lacks makes the dialog fail with "Invalid Scopes" for
+// everyone who is not an admin or tester on the app.
+const DEFAULT_META_SCOPES = [
   'pages_show_list',
   'pages_messaging',
   'pages_read_engagement',
   'pages_manage_posts',
-  'pages_manage_engagement',
-  'pages_read_user_content',
   'instagram_basic',
-  'instagram_manage_messages',
-  'instagram_manage_comments',
   'instagram_content_publish',
-  'business_management',
-  'whatsapp_business_management',
-  'whatsapp_business_messaging',
-].join(',');
+];
+
+function readMetaScopes(): string {
+  const raw = (process.env['META_SCOPES'] || '').trim();
+  const list = raw
+    ? raw.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean)
+    : DEFAULT_META_SCOPES;
+  return list.join(',');
+}
 
 const BASE_COOKIE_OPTIONS = {
   httpOnly: true,
@@ -260,7 +266,7 @@ export async function createApp(): Promise<express.Express> {
       client_id: appId,
       redirect_uri: getRedirectUri('/auth/callback'),
       response_type: 'code',
-      scope: META_SCOPES,
+      scope: readMetaScopes(),
       state,
     });
 
