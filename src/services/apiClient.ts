@@ -113,6 +113,34 @@ export const dataApi = {
   rejectOrder: (id: string, reason: string) =>
     post<{ order: Order }>(`/api/orders/${encodeURIComponent(id)}/reject`, { reason }),
 
+  setProductCost: (productId: string, payload: { market: MarketCode; size: string; unitCost: number; effectiveFrom?: string }) =>
+    post<{ cost: { unitCost: number; effectiveFrom: string }; costs: Array<{ unitCost: number; effectiveFrom: string; size: string; market: MarketCode }> }>(
+      `/api/products/${encodeURIComponent(productId)}/cost`,
+      payload
+    ),
+  listProductCosts: (productId: string) =>
+    request<{ costs: Array<{ productId: string; market: MarketCode; size: string; unitCost: number; effectiveFrom: string }> }>(
+      `/api/products/${encodeURIComponent(productId)}/costs`
+    ),
+  setOrderFulfilment: (
+    orderId: string,
+    payload: {
+      paymentMethod?: 'cod' | 'prepaid' | null;
+      codStatus?: 'pending' | 'collected' | 'refused' | 'returned' | 'partial_return' | 'n_a' | null;
+      shippingCost?: number | null;
+      shippingCharged?: number | null;
+      codFee?: number | null;
+    }
+  ) => patch<{ order: Order }>(`/api/orders/${encodeURIComponent(orderId)}/fulfilment`, payload),
+  setConversationOutcome: (
+    conversationId: string,
+    payload: { disposition: 'won' | 'lost' | 'open' | 'abandoned'; lostReason?: string | null }
+  ) =>
+    patch<{ conversation: Conversation }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/outcome`,
+      payload
+    ),
+
   addProduct: (payload: {
     id?: string;
     name: string;

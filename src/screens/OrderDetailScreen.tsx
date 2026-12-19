@@ -17,6 +17,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useLuster } from '../services/lusterStore';
+import { FulfilmentCard } from '../components/capture/FulfilmentCard';
 import {
   MARKET_META,
   PRICING_TIER_META,
@@ -136,7 +137,7 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
         )}
       </header>
 
-      <main className="flex-1 px-4 pt-3 pb-10 space-y-4">
+      <main className="flex-1 px-4 pt-3 pb-40 space-y-4">
         {/* Approval Status Banner (Matching Reference Screen 4) */}
         {order.status === 'pending_approval' && (
           <div className="rounded-full bg-[#FEF3C7] border border-[#FDE68A] px-4 py-3 flex items-center justify-center gap-2 text-[#B45309]">
@@ -358,6 +359,8 @@ export function OrderDetailScreen({ orderId }: { orderId: string }) {
             </button>
           </section>
         )}
+
+        <FulfilmentCard orderId={order.id} market={order.market} />
       </main>
 
       {/* Approve Confirmation Dialog */}

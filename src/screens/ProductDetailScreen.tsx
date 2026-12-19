@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, Check, Edit2, Tag } from 'lucide-react';
 import { useLuster } from '../services/lusterStore';
+import { CostCaptureCard } from '../components/capture/CostCaptureCard';
 import { MarketCode, PricingTier, ProductAvailability } from '../types/luster';
 import {
   MARKET_META,
@@ -72,7 +73,7 @@ export function ProductDetailScreen({ productId }: { productId: string }) {
   };
 
   return (
-    <div className="min-h-dvh bg-[#F7F6FC] pb-28">
+    <div className="min-h-dvh bg-[#F7F6FC] pb-44">
       <header className="sticky top-0 z-20 bg-[#F7F6FC]/95 backdrop-blur-md px-4 py-3 flex items-center justify-between border-b border-[var(--luster-border)]/70">
         <button
           type="button"
@@ -273,6 +274,8 @@ export function ProductDetailScreen({ productId }: { productId: string }) {
             )}
           </div>
         </section>
+
+        <CostCaptureCard productId={product.id} size={activeSize} market={selectedMarket} />
       </main>
     </div>
   );

@@ -17,6 +17,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useLuster } from '../services/lusterStore';
+import { OutcomeCard } from '../components/capture/OutcomeCard';
 import {
   MARKET_META,
   PRICING_TIER_META,
@@ -373,6 +374,11 @@ export function ConversationDetailScreen({
           <ErrorBanner message={aiChatError} onDismiss={clearAiChatError} />
         </div>
       )}
+
+      {/* Outcome capture — one tap to say how this conversation ended */}
+      <div className="px-3 pt-2 bg-[#FAF9FE]">
+        <OutcomeCard conversationId={conversation.id} />
+      </div>
 
       {/* Messages Thread */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-[#FAF9FE]">

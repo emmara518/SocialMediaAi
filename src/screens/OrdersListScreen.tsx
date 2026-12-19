@@ -172,7 +172,14 @@ export function OrdersListScreen({
           />
         ) : (
           filtered.map((order) => {
-            const status = STATUS_BADGE[order.status];
+            // Orders can arrive with lifecycle states this build does not badge
+            // yet (shipped, delivered, cancelled); never crash the list over it.
+            const status =
+              STATUS_BADGE[order.status] ?? {
+                label: order.status,
+                className: 'bg-[#F1F0F6] text-[#524C63]',
+                icon: Clock,
+              };
             const StatusIcon = status.icon;
             const market = MARKET_META[order.market];
             const { total } = calculateOrderTotal(
