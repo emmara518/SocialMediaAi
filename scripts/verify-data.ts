@@ -1030,6 +1030,27 @@ async function main(): Promise<void> {
   const afterLogout = await call('GET', '/api/bootstrap');
   check('session is gone after logout', afterLogout.status === 401, `got ${afterLogout.status}`);
 
+  // The pglite executor above proves the SQL and the routes, but not the path
+  // production actually uses: a pool built from DATABASE_URL. A TLS or
+  // credential failure there used to show up only on the live panel, so the
+  // real connection is exercised here whenever a URL is available.
+  const liveUrl = process.env['DATABASE_URL'];
+  if (liveUrl) {
+    const { verifyLiveConnection } = await import('../server/db.ts');
+    try {
+      const live = await verifyLiveConnection(liveUrl);
+      check(`live Postgres connection from DATABASE_URL (${live.ms}ms)`, true);
+    } catch (error) {
+      check(
+        'live Postgres connection from DATABASE_URL',
+        false,
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+  } else {
+    console.log('  SKIP  live Postgres connection — DATABASE_URL is not set');
+  }
+
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await db.close();
 

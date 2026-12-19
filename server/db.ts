@@ -87,6 +87,33 @@ function getPool(): Pool {
   return pool;
 }
 
+/**
+ * Opens one connection the way production does (a pool on the connection
+ * string) and runs a trivial query.
+ *
+ * `npm run db:verify` calls this: the pglite executor proves the SQL and the
+ * routes, but it cannot prove the connection. A TLS, DNS or credential failure
+ * on the real database used to surface only on the live panel, where a rejected
+ * async route answered nothing at all.
+ */
+export async function verifyLiveConnection(rawUrl?: string): Promise<{ ms: number }> {
+  const { connectionString, ssl } = connectionSettings(rawUrl ?? requireDatabaseUrl());
+  const probe = new Pool({
+    connectionString,
+    ssl,
+    max: 1,
+    idleTimeoutMillis: 1_000,
+    connectionTimeoutMillis: 10_000,
+  });
+  const startedAt = Date.now();
+  try {
+    await probe.query('select 1 as ok');
+    return { ms: Date.now() - startedAt };
+  } finally {
+    await probe.end().catch(() => undefined);
+  }
+}
+
 export function getDb(): DbExecutor {
   if (injectedExecutor) return injectedExecutor;
   const activePool = getPool();
