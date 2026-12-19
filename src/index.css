@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+:root {
+  /* Core LUSTER Brand Palette */
+  --luster-primary: #6D28D9;
+  --luster-primary-hover: #5B21B6;
+  --luster-primary-soft: #EDE9FE;
+  --luster-primary-tint: #F5F3FF;
+  --luster-accent-gold: #F59E0B;
+
+  /* Surfaces & Canvas */
+  --luster-canvas: #F7F6FC;
+  --luster-outer-bg: #EBE8F7;
+  --luster-surface: #FFFFFF;
+  --luster-surface-muted: #F9F8FD;
+  --luster-border: #ECE9F6;
+  --luster-border-strong: #DDD6FE;
+
+  /* Typography Colors */
+  --luster-text-primary: #1A1625;
+  --luster-text-secondary: #524C63;
+  --luster-text-muted: #7C7591;
+
+  /* Semantic Status Colors */
+  --luster-success: #16A34A;
+  --luster-success-soft: #DCFCE7;
+  --luster-warning: #D97706;
+  --luster-warning-soft: #FEF3C7;
+  --luster-danger: #DC2626;
+  --luster-danger-soft: #FEE2E2;
+  --luster-info: #2563EB;
+  --luster-info-soft: #DBEAFE;
+
+  /* Elevation & Radius */
+  --luster-shadow-card: 0 3px 14px -2px rgba(76, 29, 149, 0.06), 0 1px 4px rgba(76, 29, 149, 0.04);
+  --luster-shadow-hero: 0 10px 26px -6px rgba(109, 40, 217, 0.34);
+  --luster-shadow-nav: 0 -4px 18px rgba(76, 29, 149, 0.07);
+  --luster-radius-card: 20px;
+  --luster-radius-btn: 14px;
+}
+
+@layer base {
+  html {
+    /* Enlarge base rem scale for crisp, comfortable Arabic Tajawal legibility on mobile */
+    font-size: 17px;
+  }
+
+  html,
+  body {
+    font-family: 'Tajawal', system-ui, -apple-system, sans-serif;
+    direction: rtl;
+    line-height: 1.55;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}

@@ -1,0 +1,6 @@
+{
+  "name": "LUSTER — مساعد المبيعات الذكي",
+  "description": "نظام إدارة المبيعات والمحادثات والطلبات والمنتجات الذكي لشركة LUSTER",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
