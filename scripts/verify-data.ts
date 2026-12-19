@@ -595,6 +595,32 @@ async function main(): Promise<void> {
   const comparison = await call('GET', `/api/strategist/reports/${report.reportId}/compare`);
   check('comparison returns per-fact deltas', comparison.status === 200 && Array.isArray(comparison.json?.previous));
 
+  // The advisor conversation is the operator's history: it must be stored per
+  // account and come back exactly as it was sent.
+  const chatUser = await call('POST', '/api/strategist/chat', {
+    market: 'EG',
+    role: 'user',
+    text: 'كام طلب مستني موافقة؟',
+  });
+  const chatAssistant = await call('POST', '/api/strategist/chat', {
+    market: 'EG',
+    role: 'assistant',
+    text: 'في ٣ طلبات مستنية موافقتك.',
+  });
+  check('a chat turn is stored', chatUser.status === 201 && Boolean(chatUser.json?.turn?.id));
+  check('the assistant reply is stored too', chatAssistant.status === 201);
+  const chatBack = await call('GET', '/api/strategist/chat?market=EG');
+  const storedTurns = chatBack.json?.turns ?? [];
+  check(
+    'the conversation comes back in order',
+    chatBack.status === 200 &&
+      storedTurns.length === 2 &&
+      storedTurns[0]?.role === 'user' &&
+      storedTurns[1]?.role === 'assistant'
+  );
+  const emptyChat = await call('POST', '/api/strategist/chat', { market: 'EG', role: 'user', text: '   ' });
+  check('an empty chat turn is rejected', emptyChat.status === 400);
+
   const planResponse = await call('POST', '/api/strategist/plan', {
     market: 'EG',
     period: 'week',
@@ -1023,6 +1049,19 @@ async function main(): Promise<void> {
     headers: { Cookie: jar.cookie ?? '' },
   });
   check('session works on a second instance', secondResponse.status === 200, `got ${secondResponse.status}`);
+
+  const chatOnSecondInstance = await fetch(
+    `http://127.0.0.1:${secondPort}/api/strategist/chat?market=EG`,
+    { headers: { Cookie: jar.cookie ?? '' } }
+  );
+  const chatOnSecondBody = (await chatOnSecondInstance.json().catch(() => ({}))) as {
+    turns?: unknown[];
+  };
+  check(
+    'the advisor conversation is on the second instance too',
+    chatOnSecondInstance.status === 200 && (chatOnSecondBody.turns?.length ?? 0) === 2,
+    `got ${chatOnSecondInstance.status} / ${chatOnSecondBody.turns?.length ?? 0} turns`
+  );
   secondServer.close();
 
   const logout = await call('POST', '/api/logout');

@@ -8,6 +8,7 @@ import { currentPlan, generatePlan, updateObjective } from './plan.ts';
 import type { ObjectiveStatus, PlanPeriod } from './plan.ts';
 import { computeMetrics } from './metrics.ts';
 import { runTemplate } from './strategies.ts';
+import { query } from '../db.ts';
 import type { StrategyTemplate } from './strategies.ts';
 
 /**
@@ -29,8 +30,57 @@ function asDate(value: unknown): Date | undefined {
   return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 }
 
+function userEmailOf(res: Response): string {
+  return (res.locals as { user?: { email?: string } }).user?.email ?? '';
+}
+
 export function createStrategistRouter(): Router {
   const router = safeRouter();
+
+  // ---------------- ADVISOR CHAT HISTORY ----------------
+  // The conversation lives in Postgres per account. There is deliberately no
+  // delete route: the operator's history is theirs to keep.
+  router.get('/chat', async (req: Request, res: Response) => {
+    const email = userEmailOf(res);
+    const rawMarket = typeof req.query['market'] === 'string' ? req.query['market'] : '';
+    const market = rawMarket && rawMarket !== 'ALL' ? marketOf(rawMarket) : null;
+    const params: unknown[] = [email];
+    let sql =
+      'select id, role, body as text, market, created_at from strategist_chat_messages where user_email = $1';
+    if (market) {
+      params.push(market);
+      sql += ' and market = $2';
+    }
+    sql += ' order by created_at asc limit 500';
+    const rows = await query<{ id: string; role: string; text: string; market: string; created_at: string }>(sql, params);
+    res.json({ turns: rows.rows });
+  });
+
+  router.post('/chat', async (req: Request, res: Response) => {
+    const email = userEmailOf(res);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const role = body['role'] === 'user' || body['role'] === 'assistant' ? body['role'] : null;
+    const text = typeof body['text'] === 'string' ? body['text'].trim() : '';
+    const market = marketOf(body['market']) ?? 'EG';
+    if (!role) {
+      res.status(400).json({ error: 'دور الرسالة لازم يكون user أو assistant.' });
+      return;
+    }
+    if (!text) {
+      res.status(400).json({ error: 'الرسالة فاضية.' });
+      return;
+    }
+    if (text.length > 8000) {
+      res.status(400).json({ error: 'الرسالة طويلة أكتر من الحد.' });
+      return;
+    }
+    const id = `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    await query(
+      'insert into strategist_chat_messages (id, market, role, body, user_email) values ($1, $2, $3, $4, $5)',
+      [id, market, role, text, email]
+    );
+    res.status(201).json({ turn: { id, role, text, market } });
+  });
 
   router.post('/report', async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;

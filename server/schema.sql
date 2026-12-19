@@ -369,3 +369,10 @@ create table if not exists strategist_chat_messages (
   fact_refs text[] not null default '{}',
   created_at timestamptz not null default now()
 );
+
+-- The advisor chat is the operator's own conversation history: it belongs to
+-- the signed-in account and must survive a reload, another device and a new
+-- deploy. Nothing in the app deletes these rows.
+alter table strategist_chat_messages add column if not exists user_email text;
+create index if not exists strategist_chat_messages_user_idx
+  on strategist_chat_messages (user_email, created_at);

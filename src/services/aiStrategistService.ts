@@ -96,3 +96,44 @@ export async function sendStrategistChat(params: {
 
   return data.reply;
 }
+
+export interface StoredChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  market?: string;
+  created_at?: string;
+}
+
+/**
+ * The advisor conversation lives in Postgres, per signed-in account, so it is
+ * still there after a reload, another device or a new deploy. Read it on mount,
+ * append on every turn, and never delete: the history is the operator's.
+ */
+export async function fetchStrategistChat(
+  market: MarketCode | 'ALL'
+): Promise<StoredChatTurn[]> {
+  const res = await fetch(`/api/strategist/chat?market=${encodeURIComponent(market)}`, {
+    credentials: 'same-origin',
+  });
+  if (!res.ok) return [];
+  const data = (await res.json().catch(() => ({}))) as { turns?: StoredChatTurn[] };
+  return Array.isArray(data.turns) ? data.turns : [];
+}
+
+export async function saveStrategistChatTurn(turn: {
+  role: 'user' | 'assistant';
+  text: string;
+  market: MarketCode | 'ALL';
+}): Promise<void> {
+  await fetch('/api/strategist/chat', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      role: turn.role,
+      text: turn.text,
+      market: turn.market === 'ALL' ? 'EG' : turn.market,
+    }),
+  }).catch(() => undefined);
+}

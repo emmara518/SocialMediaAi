@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Menu,
   Sparkles,
@@ -24,6 +24,7 @@ import {
   requestStrategistBrief,
   sendStrategistChat,
 } from '../services/aiStrategistService';
+import { fetchStrategistChat, saveStrategistChatTurn } from '../services/aiStrategistService';
 import {
   EmptyState,
   ErrorBanner,
@@ -108,6 +109,22 @@ export function AiStrategistScreen() {
       text: 'مرحباً مي، أنا مستشارك الذكي في LUSTER. أستطيع تحليل بيانات المبيعات والطلبات في مصر والسعودية، واقتراح استراتيجيات نمو، وكتابة حملات تسويقية جاهزة. بماذا نبدأ اليوم؟',
     },
   ]);
+  // Load the saved conversation for this account. The welcome line stays as a
+  // fallback only while nothing is stored yet.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const stored = await fetchStrategistChat(market);
+      if (cancelled || stored.length === 0) return;
+      setChatTurns(
+        stored.map((turn) => ({ id: turn.id, role: turn.role, text: turn.text }))
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [market]);
+
   const [chatInput, setChatInput] = useState('');
   const [isChatSending, setIsChatSending] = useState(false);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
@@ -224,6 +241,7 @@ export function AiStrategistScreen() {
     };
     const nextHistory = [...chatTurns, userTurn];
     setChatTurns(nextHistory);
+    void saveStrategistChatTurn({ role: 'user', text: trimmed, market });
     setChatInput('');
     setIsChatSending(true);
     setApiError(null);
@@ -239,6 +257,7 @@ export function AiStrategistScreen() {
         ...prev,
         { id: `a-${Date.now()}`, role: 'assistant', text: reply },
       ]);
+      void saveStrategistChatTurn({ role: 'assistant', text: reply, market });
       window.setTimeout(() => {
         chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
       }, 60);
