@@ -785,6 +785,105 @@ function actorOf(res: Response): string {
   return user?.email ?? 'مدير النظام';
 }
 
+/** Product cost capture. A cost change is a new row, so old reports keep their snapshot. */
+export async function setProductCost(input: {
+  productId: string;
+  market: MarketCode;
+  size: string;
+  unitCost: number;
+  effectiveFrom?: string;
+}): Promise<{ productId: string; market: MarketCode; size: string; unitCost: number; effectiveFrom: string }> {
+  const effectiveFrom = input.effectiveFrom ?? new Date().toISOString();
+  await query(
+    `insert into product_costs (product_id, market, size, unit_cost, effective_from)
+     values ($1, $2, $3, $4, $5)
+     on conflict (product_id, market, size, effective_from)
+     do update set unit_cost = excluded.unit_cost`,
+    [input.productId, input.market, input.size, input.unitCost, effectiveFrom]
+  );
+  return {
+    productId: input.productId,
+    market: input.market,
+    size: input.size,
+    unitCost: input.unitCost,
+    effectiveFrom,
+  };
+}
+
+export async function listProductCosts(productId?: string): Promise<Array<{
+  productId: string;
+  market: MarketCode;
+  size: string;
+  unitCost: number;
+  effectiveFrom: string;
+}>> {
+  const rows = await many<{ product_id: string; market: MarketCode; size: string; unit_cost: string; effective_from: Date }>(
+    productId
+      ? `select product_id, market, size, unit_cost, effective_from from product_costs
+          where product_id = $1 order by effective_from desc limit 100`
+      : `select product_id, market, size, unit_cost, effective_from from product_costs
+          order by effective_from desc limit 200`,
+    productId ? [productId] : []
+  );
+  return rows.map((row) => ({
+    productId: row.product_id,
+    market: row.market,
+    size: row.size,
+    unitCost: Number(row.unit_cost),
+    effectiveFrom: new Date(row.effective_from).toISOString(),
+  }));
+}
+
+/** Fulfilment capture: what the order really cost to ship and how the COD ended. */
+export async function setOrderFulfilment(input: {
+  orderId: string;
+  paymentMethod?: 'cod' | 'prepaid' | null;
+  codStatus?: 'pending' | 'collected' | 'refused' | 'returned' | 'partial_return' | 'n_a' | null;
+  shippingCost?: number | null;
+  shippingCharged?: number | null;
+  codFee?: number | null;
+  deliveredAt?: string | null;
+  collectedAt?: string | null;
+}): Promise<boolean> {
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  const push = (column: string, value: unknown) => {
+    params.push(value);
+    sets.push(`${column} = $${params.length}`);
+  };
+  if (input.paymentMethod !== undefined) push('payment_method', input.paymentMethod);
+  if (input.codStatus !== undefined) push('cod_status', input.codStatus);
+  if (input.shippingCost !== undefined) push('shipping_cost', input.shippingCost);
+  if (input.shippingCharged !== undefined) push('shipping_charged', input.shippingCharged);
+  if (input.codFee !== undefined) push('cod_fee', input.codFee);
+  if (input.deliveredAt !== undefined) push('delivered_at', input.deliveredAt);
+  if (input.collectedAt !== undefined) push('collected_at', input.collectedAt);
+  if (sets.length === 0) return false;
+  params.push(input.orderId);
+  const result = await query(
+    `update orders set ${sets.join(', ')}, updated_at = now() where id = $${params.length}`,
+    params
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+/** Conversation outcome capture: why it was won or lost. */
+export async function setConversationOutcome(input: {
+  conversationId: string;
+  disposition: 'won' | 'lost' | 'open' | 'abandoned';
+  lostReason?: string | null;
+}): Promise<boolean> {
+  const result = await query(
+    `update conversations
+        set disposition = $2,
+            lost_reason = $3,
+            closed_at = case when $2 = 'open' then null else coalesce(closed_at, now()) end
+      where id = $1`,
+    [input.conversationId, input.disposition, input.lostReason ?? null]
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
 export function createDataRouter(): Router {
   const router = Router();
 
@@ -951,6 +1050,96 @@ export function createDataRouter(): Router {
       price,
     });
     res.json({ priceMatrix });
+  });
+
+  router.post('/products/:id/cost', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const size = asString(body['size'], 60);
+    const market = asString(body['market'], 4) as MarketCode;
+    const unitCost = asNumber(body['unitCost']);
+    const effectiveFrom = asString(body['effectiveFrom'], 40) || undefined;
+
+    if (!size) return fail(res, 400, 'الحجم مطلوب.');
+    if (!MARKETS.includes(market)) return fail(res, 400, 'سوق غير صالح.');
+    if (unitCost === null || unitCost < 0) return fail(res, 400, 'تكلفة غير صالحة.');
+    if (effectiveFrom && Number.isNaN(Date.parse(effectiveFrom))) {
+      return fail(res, 400, 'تاريخ سريان غير صالح.');
+    }
+
+    const cost = await setProductCost({
+      productId: req.params['id'] as string,
+      market,
+      size,
+      unitCost,
+      ...(effectiveFrom ? { effectiveFrom } : {}),
+    });
+    res.json({ cost, costs: await listProductCosts(req.params['id'] as string) });
+  });
+
+  router.get('/products/:id/costs', async (req: Request, res: Response) => {
+    res.json({ costs: await listProductCosts(req.params['id'] as string) });
+  });
+
+  router.patch('/orders/:id/fulfilment', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const paymentMethod = body['paymentMethod'];
+    const codStatus = body['codStatus'];
+    const shippingCost = body['shippingCost'] === undefined ? undefined : asNumber(body['shippingCost']);
+    const shippingCharged = body['shippingCharged'] === undefined ? undefined : asNumber(body['shippingCharged']);
+    const codFee = body['codFee'] === undefined ? undefined : asNumber(body['codFee']);
+    const deliveredAt = body['deliveredAt'] === undefined ? undefined : asString(body['deliveredAt'], 40) || null;
+    const collectedAt = body['collectedAt'] === undefined ? undefined : asString(body['collectedAt'], 40) || null;
+
+    if (paymentMethod !== undefined && !['cod', 'prepaid', null].includes(paymentMethod as string | null)) {
+      return fail(res, 400, 'طريقة دفع غير صالحة.');
+    }
+    if (
+      codStatus !== undefined &&
+      !['pending', 'collected', 'refused', 'returned', 'partial_return', 'n_a', null].includes(codStatus as string | null)
+    ) {
+      return fail(res, 400, 'حالة تحصيل غير صالحة.');
+    }
+    for (const value of [shippingCost, shippingCharged, codFee]) {
+      if (value !== undefined && (value === null || value < 0)) return fail(res, 400, 'قيمة غير صالحة.');
+    }
+
+    const updated = await setOrderFulfilment({
+      orderId: req.params['id'] as string,
+      ...(paymentMethod === undefined ? {} : { paymentMethod: paymentMethod as 'cod' | 'prepaid' | null }),
+      ...(codStatus === undefined ? {} : { codStatus: codStatus as 'pending' | 'collected' | 'refused' | 'returned' | 'partial_return' | 'n_a' | null }),
+      ...(shippingCost === undefined ? {} : { shippingCost }),
+      ...(shippingCharged === undefined ? {} : { shippingCharged }),
+      ...(codFee === undefined ? {} : { codFee }),
+      ...(deliveredAt === undefined ? {} : { deliveredAt }),
+      ...(collectedAt === undefined ? {} : { collectedAt }),
+    });
+    if (!updated) return fail(res, 404, 'الطلب غير موجود.');
+    res.json({ order: await loadOrder(req.params['id'] as string) });
+  });
+
+  router.patch('/conversations/:id/outcome', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const disposition = asString(body['disposition'], 20);
+    const lostReason = asString(body['lostReason'], 40) || null;
+    if (!['won', 'lost', 'open', 'abandoned'].includes(disposition)) {
+      return fail(res, 400, 'نتيجة محادثة غير صالحة.');
+    }
+    if (
+      lostReason !== null &&
+      !['price', 'shipping_cost', 'no_stock', 'wrong_product', 'no_reply', 'trust_payment', 'found_elsewhere', 'other'].includes(lostReason)
+    ) {
+      return fail(res, 400, 'سبب خسارة غير صالح.');
+    }
+    if (disposition === 'lost' && lostReason === null) {
+      return fail(res, 400, 'سبب الخسارة مطلوب لما المحادثة تتحسب خاسرة.');
+    }
+    const updated = await setConversationOutcome({
+      conversationId: req.params['id'] as string,
+      disposition: disposition as 'won' | 'lost' | 'open' | 'abandoned',
+      lostReason,
+    });
+    if (!updated) return fail(res, 404, 'المحادثة غير موجودة.');
+    res.json({ conversation: await loadConversation(req.params['id'] as string) });
   });
 
   router.patch('/products/:id/availability', async (req: Request, res: Response) => {

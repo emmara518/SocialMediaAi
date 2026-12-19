@@ -580,6 +580,54 @@ async function main(): Promise<void> {
   const unknownTemplate = await call('POST', '/api/strategist/strategy/nope', { market: 'EG' });
   check('an unknown template is refused', unknownTemplate.status === 404, String(unknownTemplate.status));
 
+  console.log('capture: costs, fulfilment, conversation outcome');
+  const costWrite = await call('POST', '/api/products/prod-degreaser/cost', {
+    market: 'EG',
+    size: '4 لتر',
+    unitCost: 210,
+  });
+  check('a product cost can be captured', costWrite.status === 200 && costWrite.json?.cost?.unitCost === 210);
+  check('cost history is returned newest first', Array.isArray(costWrite.json?.costs) && costWrite.json.costs[0].unitCost === 210);
+  const badCost = await call('POST', '/api/products/prod-degreaser/cost', {
+    market: 'EG',
+    size: '4 لتر',
+    unitCost: -5,
+  });
+  check('a negative cost is refused', badCost.status === 400, String(badCost.status));
+
+  const fulfilment = await call('PATCH', '/api/orders/2001/fulfilment', {
+    paymentMethod: 'cod',
+    codStatus: 'collected',
+    shippingCost: 55,
+    shippingCharged: 45,
+    codFee: 10,
+  });
+  check('fulfilment is captured on an order', fulfilment.status === 200 && Boolean(fulfilment.json?.order));
+  const storedFulfilment = await query<{ shipping_cost: string; cod_status: string }>(
+    'select shipping_cost, cod_status from orders where id = $1',
+    ['2001']
+  );
+  check(
+    'fulfilment values reach the database',
+    Number(storedFulfilment.rows[0]?.shipping_cost) === 55 && storedFulfilment.rows[0]?.cod_status === 'collected'
+  );
+  const badFulfilment = await call('PATCH', '/api/orders/2001/fulfilment', { codStatus: 'maybe' });
+  check('an invalid COD status is refused', badFulfilment.status === 400, String(badFulfilment.status));
+
+  const outcome = await call('PATCH', `/api/conversations/${conversationId}/outcome`, {
+    disposition: 'lost',
+    lostReason: 'price',
+  });
+  check('a lost conversation keeps its reason', outcome.status === 200);
+  const lostWithoutReason = await call('PATCH', `/api/conversations/${conversationId}/outcome`, {
+    disposition: 'lost',
+  });
+  check('a lost conversation without a reason is refused', lostWithoutReason.status === 400);
+  const wonOutcome = await call('PATCH', `/api/conversations/${conversationId}/outcome`, {
+    disposition: 'won',
+  });
+  check('a won conversation clears the lost reason', wonOutcome.status === 200);
+
   console.log('inbox loop');
   const { setGraphSender } = await import('../server/meta/graph.ts');
   const { setSalesReplyGenerator } = await import('../server/ai/salesReply.ts');
