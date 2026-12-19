@@ -1,6 +1,12 @@
 /**
  * Security probe: every API route, called with and without an admin session.
  *
+ * WARNING — do not point this at production. The authenticated pass writes
+ * through the same routes the panel uses: it creates a product named "x", a
+ * knowledge entry, a strategist report and plan, an activity row, and it marks
+ * every notification read. Run it against a throwaway database or a local
+ * server, then throw that database away.
+ *
  * A route that answers 200 without a session is a hole. A protected route that
  * answers 200 with a session but an unknown id is an IDOR smell. The output is
  * a table: method, path, status without a session, status with one.
@@ -108,7 +114,13 @@ for (const [method, path, body] of ROUTES) {
   // reusing one cookie would turn every later row into a false 401.
   const session = await freshCookie();
   const authed = await call(method, path, body, session.cookie);
-  const publicRoute = path.startsWith('/api/login') || path.startsWith('/api/webhooks/meta');
+  // Public by design: login (it issues the session), the signed Meta webhook
+  // (Meta calls it), and logout (with no session it clears a cookie that is not
+  // there and touches nothing).
+  const publicRoute =
+    path.startsWith('/api/login') ||
+    path.startsWith('/api/logout') ||
+    path.startsWith('/api/webhooks/meta');
   const leak = !publicRoute && anonymous !== 401;
   if (leak) holes += 1;
   console.log(`| ${method} | \`${path.split('?')[0]}\` | ${anonymous}${leak ? ' **LEAK**' : ''} | ${authed} |`);
@@ -116,4 +128,6 @@ for (const [method, path, body] of ROUTES) {
 
 console.log('');
 console.log(`routes probed: ${ROUTES.length}`);
-console.log(`routes answering without a session (excluding login and the signed webhook): ${holes}`);
+console.log(
+  `routes answering without a session (excluding login, logout and the signed webhook): ${holes}`
+);
