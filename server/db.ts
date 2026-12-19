@@ -47,10 +47,35 @@ export function isDbConfigured(): boolean {
   return Boolean(injectedExecutor) || Boolean(process.env['DATABASE_URL']);
 }
 
+/**
+ * Managed Postgres hands out URLs with `sslmode=require`. pg 8.x maps `require`
+ * to libpq's `verify-full`, so the pooler's certificate chain is rejected with
+ * SELF_SIGNED_CERT_IN_CHAIN before a single query runs. In a connection string
+ * `require` means "this connection is encrypted", not "pin the CA", so the TLS
+ * stays and the pinning goes; an explicit `verify-full`/`verify-ca` is honored.
+ */
+function connectionSettings(rawUrl: string): {
+  connectionString: string;
+  ssl?: { rejectUnauthorized: boolean };
+} {
+  const match = rawUrl.match(/[?&]sslmode=([^&]*)/i);
+  const mode = (match?.[1] ?? '').toLowerCase();
+  if (!mode || mode === 'verify-full' || mode === 'verify-ca') {
+    return { connectionString: rawUrl };
+  }
+  const stripped = rawUrl
+    .replace(/([?&])sslmode=[^&]*/i, '$1')
+    .replace(/\?&/, '?')
+    .replace(/[?&]$/, '');
+  return { connectionString: stripped, ssl: { rejectUnauthorized: false } };
+}
+
 function getPool(): Pool {
   if (!pool) {
+    const { connectionString, ssl } = connectionSettings(requireDatabaseUrl());
     pool = new Pool({
-      connectionString: requireDatabaseUrl(),
+      connectionString,
+      ssl,
       max: Number(process.env['DATABASE_POOL_MAX']) || 5,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,

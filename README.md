@@ -37,7 +37,8 @@ npm run dev               # http://localhost:3000
 | --- | --- | --- |
 | `DATABASE_URL` | نعم | اتصال Postgres. أضف `sslmode=require` لـSupabase |
 | `APP_URL` | نعم | أصل الموقع العام. يُستخدم في redirect الـOAuth وفي فحص الـOrigin، ولازم يطابق الدومين بالحرف |
-| `ADMIN_EMAIL` + `ADMIN_PASSWORD` | نعم | حساب الإدارة الوحيد؛ يُنشأ أو تُحدَّث كلمة مروره عند الإقلاع (10 أحرف على الأقل) |
+| `ADMIN_EMAIL` + `ADMIN_PASSWORD` | نعم | حساب الإدارة الوحيد؛ يُنشأ عند الإقلاع لو مش موجود، والباسورد بيتغيّر بأمر صريح بس (`scripts/set-admin-password.ts`) — 10 أحرف على الأقل |
+| `ALLOW_WEAK_ADMIN_PASSWORD` | للمعاينة | `true` بيسمح بباسورد أقصر من 10 أحرف. مطلوب لدخول المعاينة المؤقت بس — **لازم يترجع فاضي/`false` مع تغيير الباسورد قبل مشاركة اللينك** |
 | `AI_PROVIDER` | نعم | `gemini` أو `openrouter` أو `groq` — كل نداءات الذكاء الاصطناعي تعدي على adapter واحد |
 | `AI_MODEL` | نعم | موديل المزوّد المختار (افتراضي `gemini-4-hydrogen` لـgemini) |
 | `GEMINI_API_KEY` / `OPENROUTER_API_KEY` / `GROQ_API_KEY` | للذكاء الاصطناعي | مفتاح المزوّد المختار. من غيره اللوحة تعمل والردود الآلية تتوقف برسالة واضحة |
@@ -45,6 +46,19 @@ npm run dev               # http://localhost:3000
 | `META_APP_ID` + `META_APP_SECRET` | للربط | OAuth ميتا وتحقّق توقيع الويب هوك |
 | `META_WEBHOOK_VERIFY_TOKEN` | للويب هوك | تحقق اشتراك الويب هوك |
 | `WHATSAPP_PHONE_NUMBER_ID` + `WHATSAPP_ACCESS_TOKEN` | اختياري | واتساب Cloud API بدون OAuth |
+
+### دخول المعاينة المؤقت
+
+المعاينة الحالية لمحمد بتستخدم اسم مستخدم قصير (`ADMIN_EMAIL=admin`) مع باسورد مؤقت قصير، وده شغّال بس عشان `ALLOW_WEAK_ADMIN_PASSWORD=true`.
+
+**قبل ما لينك الموقع يتشارك مع أي حد:**
+
+1. غيّر الباسورد لأمر قوي: `ADMIN_EMAIL=admin NEW_ADMIN_PASSWORD=... npx tsx scripts/set-admin-password.ts`
+2. شيل `ALLOW_WEAK_ADMIN_PASSWORD` من env (أو خليه `false`).
+3. أعد نشر production، وجرّب الدخول بالباسورد الجديد.
+4. لو حبيت ترجع لإيميل محمد بدل `admin`: غيّر `ADMIN_EMAIL` واعمل row جديد بنفس الأمر.
+
+الباسورد المؤقت نفسه مش مكتوب في الريبو ولا في أي تقرير — مكانه عند محمد والخزنة.
 
 الخادم لا يقلع بدون `DATABASE_URL`: كل الحالة في Postgres، لا توجد حالة في ذاكرة العملية.
 

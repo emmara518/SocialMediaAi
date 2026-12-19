@@ -78,9 +78,9 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           )}
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-bold text-[#524C63]">البريد الإلكتروني</span>
+            <span className="text-xs font-bold text-[#524C63]">البريد الإلكتروني أو اسم المستخدم</span>
             <input
-              type="email"
+              type="text"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               autoComplete="username"

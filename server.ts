@@ -38,7 +38,7 @@ import {
 } from './server/auth.ts';
 import { assertDatabaseReady, isDbConfigured } from './server/db.ts';
 import { createDataRouter } from './server/data.ts';
-import { errorHandler } from './server/http.ts';
+import { asyncHandler, errorHandler } from './server/http.ts';
 import { createStrategistRouter } from './server/strategist/routes.ts';
 import { ingestIncomingMessage } from './server/inbox.ts';
 import { syncConnectionsFromSession } from './server/connections.ts';
@@ -211,25 +211,25 @@ export async function createApp(): Promise<express.Express> {
   );
 
   // ---------------- ADMIN AUTH ----------------
-  app.post('/api/login', async (req: Request, res: Response) => {
+  app.post('/api/login', asyncHandler(async (req: Request, res: Response) => {
     await handleLogin(req, res);
-  });
-  app.post('/api/logout', async (req: Request, res: Response) => {
+  }));
+  app.post('/api/logout', asyncHandler(async (req: Request, res: Response) => {
     await handleLogout(req, res);
-  });
-  app.get('/api/me', async (req: Request, res: Response) => {
+  }));
+  app.get('/api/me', asyncHandler(async (req: Request, res: Response) => {
     await handleMe(req, res);
-  });
+  }));
 
   // Every /api route is admin-only. The Meta webhook stays public because Meta
   // calls it; it authenticates itself with the x-hub-signature-256 signature.
-  app.use('/api', async (req: Request, res: Response, next) => {
+  app.use('/api', asyncHandler(async (req: Request, res: Response, next) => {
     if (req.path.startsWith('/webhooks/')) {
       next();
       return;
     }
     await requireAuth(req, res, next);
-  });
+  }));
 
   // ---------------- STORE DATA (products, conversations, orders, settings) ----------------
   app.use('/api', createDataRouter());
@@ -238,7 +238,7 @@ export async function createApp(): Promise<express.Express> {
   app.use('/api/strategist', createStrategistRouter());
 
   // ---------------- META OAUTH (FACEBOOK PAGES + INSTAGRAM + WHATSAPP) ----------------
-  app.get('/api/auth/meta/url', async (_req: Request, res: Response) => {
+  app.get('/api/auth/meta/url', asyncHandler(async (_req: Request, res: Response) => {
     const appId = process.env['META_APP_ID'];
     const appSecret = process.env['META_APP_SECRET'];
     if (!appId || !appSecret) {
@@ -264,9 +264,9 @@ export async function createApp(): Promise<express.Express> {
     });
 
     res.json({ url: `${META_AUTHORIZE_URL}?${params.toString()}` });
-  });
+  }));
 
-  app.get(['/auth/callback', '/auth/callback/'], async (req: Request, res: Response) => {
+  app.get(['/auth/callback', '/auth/callback/'], asyncHandler(async (req: Request, res: Response) => {
     const error =
       typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
     const errorDesc =
@@ -345,9 +345,9 @@ export async function createApp(): Promise<express.Express> {
         .type('html')
         .send(renderOAuthCallbackHtml(false, 'Meta token exchange failed'));
     }
-  });
+  }));
 
-  app.get('/api/integrations/meta/status', async (req: Request, res: Response) => {
+  app.get('/api/integrations/meta/status', asyncHandler(async (req: Request, res: Response) => {
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const session = await getMetaSession(sid);
     const envWhatsappPhoneId = process.env['WHATSAPP_PHONE_NUMBER_ID'] || '';
@@ -392,9 +392,9 @@ export async function createApp(): Promise<express.Express> {
         (envWhatsappReady ? envWhatsappPhoneId : null),
       recentWebhookEvents: await getRecordedWebhookEvents(),
     });
-  });
+  }));
 
-  app.post('/api/integrations/meta/select', async (req: Request, res: Response) => {
+  app.post('/api/integrations/meta/select', asyncHandler(async (req: Request, res: Response) => {
     if (!isAllowedRequestOrigin(req.headers.origin)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
@@ -426,9 +426,9 @@ export async function createApp(): Promise<express.Express> {
     }
 
     res.json({ ok: true });
-  });
+  }));
 
-  app.post('/api/integrations/meta/send', async (req: Request, res: Response) => {
+  app.post('/api/integrations/meta/send', asyncHandler(async (req: Request, res: Response) => {
     if (!isAllowedRequestOrigin(req.headers.origin)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
@@ -556,9 +556,9 @@ export async function createApp(): Promise<express.Express> {
         .status(500)
         .json({ error: 'حدث خطأ أثناء الاتصال بخوادم Meta Graph API.' });
     }
-  });
+  }));
 
-  app.post('/api/auth/meta/logout', async (req: Request, res: Response) => {
+  app.post('/api/auth/meta/logout', asyncHandler(async (req: Request, res: Response) => {
     if (!isAllowedRequestOrigin(req.headers.origin)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
@@ -567,10 +567,10 @@ export async function createApp(): Promise<express.Express> {
     await deleteMetaSession(sid);
     res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
     res.json({ ok: true });
-  });
+  }));
 
   // ---------------- META SOCIAL: FETCH COMMENTS + REPLY + PUBLISH POSTS TO PAGE & GROUPS ----------------
-  app.get('/api/social/posts', async (req: Request, res: Response) => {
+  app.get('/api/social/posts', asyncHandler(async (req: Request, res: Response) => {
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     const session = await getMetaSession(sid);
 
@@ -781,11 +781,11 @@ export async function createApp(): Promise<express.Express> {
         error: 'تعذر جلب التعليقات الحية من Meta Graph API.',
       });
     }
-  });
+  }));
 
   app.post(
     '/api/social/comments/reply',
-    async (req: Request, res: Response) => {
+    asyncHandler(async (req: Request, res: Response) => {
       if (!isAllowedRequestOrigin(req.headers.origin)) {
         res.status(403).json({ error: 'Forbidden origin' });
         return;
@@ -870,10 +870,10 @@ export async function createApp(): Promise<express.Express> {
           error: 'تعذر الاتصال بخوادم Meta أثناء إرسال الرد على التعليق.',
         });
       }
-    }
+    })
   );
 
-  app.post('/api/social/publish', async (req: Request, res: Response) => {
+  app.post('/api/social/publish', asyncHandler(async (req: Request, res: Response) => {
     if (!isAllowedRequestOrigin(req.headers.origin)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
@@ -1131,10 +1131,10 @@ export async function createApp(): Promise<express.Express> {
       ok: anyOk,
       results,
     });
-  });
+  }));
 
   // ---------------- GEMINI AI SOCIAL ASSIST (POSTS & COMMENT REPLIES) ----------------
-  app.post('/api/ai-social-assist', async (req: Request, res: Response) => {
+  app.post('/api/ai-social-assist', asyncHandler(async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as {
       mode?: 'draft_post' | 'draft_comment_reply';
       market?: 'EG' | 'SA' | 'ALL';
@@ -1213,7 +1213,7 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
         error: 'تعذر توليد المحتوى عبر المساعد الذكي حالياً.',
       });
     }
-  });
+  }));
 
   // ---------------- META UNIFIED WEBHOOK (FACEBOOK / INSTAGRAM / WHATSAPP) ----------------
   app.get('/api/webhooks/meta', (req: Request, res: Response) => {
@@ -1238,7 +1238,7 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
     res.sendStatus(403);
   });
 
-  app.post('/api/webhooks/meta', async (req: Request, res: Response) => {
+  app.post('/api/webhooks/meta', asyncHandler(async (req: Request, res: Response) => {
     const rawBody = (req as RequestWithRawBody).rawBody;
     const signature = req.headers['x-hub-signature-256'];
     const appSecret = process.env['META_APP_SECRET'];
@@ -1331,10 +1331,10 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
     }
 
     res.status(200).send('EVENT_RECEIVED');
-  });
+  }));
 
   // ---------------- GEMINI AI STRATEGIST ENDPOINT ----------------
-  app.post('/api/ai-strategist', async (req: Request, res: Response) => {
+  app.post('/api/ai-strategist', asyncHandler(async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as StrategistBody;
     const mode = body.mode ?? 'market_analysis';
     const market = body.market ?? 'ALL';
@@ -1468,10 +1468,10 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
         error: 'حدث خطأ أثناء الاتصال بالمساعد الذكي. يرجى المحاولة مرة أخرى.',
       });
     }
-  });
+  }));
 
   // ---------------- REAL AI SALES CHAT ASSISTANT ENDPOINT ----------------
-  app.post('/api/ai-sales-reply', async (req: Request, res: Response) => {
+  app.post('/api/ai-sales-reply', asyncHandler(async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as {
       customerName?: string;
       market?: 'EG' | 'SA';
@@ -1541,7 +1541,7 @@ ${JSON.stringify(body.productsContext ?? [], null, 2)}
       }
       res.status(500).json({ error: 'تعذر توليد رد المساعد الذكي عبر الخادم.' });
     }
-  });
+  }));
 
   // Any async route that throws lands here instead of killing the process.
   app.use(errorHandler);

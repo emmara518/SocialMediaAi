@@ -18,6 +18,23 @@ const SCRYPT_R = 8;
 const SCRYPT_P = 1;
 const KEY_LEN = 64;
 
+const MIN_PASSWORD_LENGTH = 10;
+
+/**
+ * The owner's preview login is short on purpose ("admin"). The relaxed floor is
+ * opt-in through ALLOW_WEAK_ADMIN_PASSWORD and announced on every use, so a
+ * short password is never mistaken for the real setting.
+ */
+function minPasswordLength(): number {
+  if (process.env['ALLOW_WEAK_ADMIN_PASSWORD'] === 'true') {
+    console.warn(
+      '[auth] ALLOW_WEAK_ADMIN_PASSWORD=true — short admin passwords accepted (preview login). Change it before sharing the panel URL.'
+    );
+    return 1;
+  }
+  return MIN_PASSWORD_LENGTH;
+}
+
 const LOGIN_WINDOW_MS = 10 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 8;
 
@@ -86,8 +103,9 @@ export async function ensureAdminUser(): Promise<void> {
       'MISSING_ADMIN_CREDENTIALS: set ADMIN_EMAIL and ADMIN_PASSWORD. They create (or update) the panel login on boot.'
     );
   }
-  if (password.length < 10) {
-    throw new Error('WEAK_ADMIN_PASSWORD: ADMIN_PASSWORD must be at least 10 characters.');
+  const floor = minPasswordLength();
+  if (password.length < floor) {
+    throw new Error(`WEAK_ADMIN_PASSWORD: ADMIN_PASSWORD must be at least ${floor} characters.`);
   }
 
   // Bootstrap only: an existing admin row is never rewritten on boot. Changing
@@ -112,8 +130,9 @@ export async function ensureAdminUser(): Promise<void> {
 /** Explicit password change. The only path that rewrites an admin password. */
 export async function setAdminPassword(email: string, password: string): Promise<void> {
   const normalized = email.trim().toLowerCase();
-  if (password.length < 10) {
-    throw new Error('WEAK_ADMIN_PASSWORD: password must be at least 10 characters.');
+  const floor = minPasswordLength();
+  if (password.length < floor) {
+    throw new Error(`WEAK_ADMIN_PASSWORD: password must be at least ${floor} characters.`);
   }
   const passwordHash = await hashPassword(password);
   const result = await query(

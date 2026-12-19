@@ -95,12 +95,31 @@ node scripts/security-probe.mjs https://socialmediaai.vercel.app emmara518@gmail
    الأمر بيرجّع `copy_url` — ده لينك محمد الوحيد للباسورد (٧ أيام).
 3. **ارجع للـwebhook في ميتا**: حط `https://socialmediaai.vercel.app/api/webhooks/meta` كـCallback URL مع نفس `META_VERIFY_TOKEN`، واشترك على `messages` و`comments`. من غير الخطوة دي الرسائل مش هتوصل.
 
+## دخول المعاينة المؤقت
+
+المعاينة بتشتغل بـ`ADMIN_EMAIL=admin` وباسورد مؤقت قصير، ومعاه `ALLOW_WEAK_ADMIN_PASSWORD=true`. الباسورد مش مكتوب هنا ولا في أي ملف في الريبو.
+
+**قبل مشاركة لينك الموقع:**
+
+```
+ADMIN_EMAIL=admin NEW_ADMIN_PASSWORD='<الباسورد القوي>' npx tsx scripts/set-admin-password.ts
+```
+
+بعدها شيل `ALLOW_WEAK_ADMIN_PASSWORD` من env، أعد نشر production، وجرّب:
+
+```
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' \
+  -d '{"email":"admin","password":"<الباسورد القوي>"}' https://socialmediaai-henna.vercel.app/api/login
+```
+
+لازم يرجع `200`.
+
 ## لو حصلت مشكلة
 
 | العرض | السبب المتوقع | التصرف |
 | --- | --- | --- |
 | `deployment ERROR` | build فشل | شوف اللوج في Vercel؛ الكود بيبني محليًا بـ`npm run build` فالمشكلة غالبًا env ناقص |
-| الصفحة بترجع 500 | `DATABASE_URL` غلط أو SSL | لازم `?sslmode=require` (أو `NODE_TLS_REJECT_UNAUTHORIZED` على السيرفر مش في Vercel) |
+| كل `/api` بيرجع 500 أو الطلب بيهنج | الاتصال بقاعدة البيانات فشل | `server/db.ts` بيحوّل `sslmode=require` لـTLS من غير تثبيت الـCA (pg 8.x بيعامله كـ`verify-full` ويرفض شهادة الـpooler). لو لسه بيفشل: راجع `DATABASE_URL` نفسه (host/باسورد) وشوف لوج الدالة |
 | `MISSING_ADMIN_CREDENTIALS` في اللوج | `ADMIN_EMAIL`/`ADMIN_PASSWORD` مش مضبوطين | السكربت بيضبطهم؛ راجع إن الـenv اتحفظ على production |
 | 401 على كل حاجة بعد تسجيل دخول ناجح | `APP_URL` مش مطابق للدومين الفعلي فالكوكي مش بيتبعت | ظبط `APP_URL` وأعد النشر |
 | الكوتة خلصت | ١٠٠ نشر/٢٤ ساعة على الحساب | استنى تجديد الـ٢٤ ساعة؛ السكربت بيوقف قبل ما يحرق محاولة |
