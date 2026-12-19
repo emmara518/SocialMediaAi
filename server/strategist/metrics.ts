@@ -275,36 +275,87 @@ function computeEconomics(orders: OrderRow[], items: ItemRow[]): OrderEconomics 
   return result;
 }
 
-async function conversationQuality(market: MarketCode, from: Date, to: Date): Promise<{
+interface ConversationStats {
   total: number;
   closed: number;
   withDisposition: number;
   inbound: number;
   won: number;
-}> {
+  lostPrice: number;
+  lostStock: number;
+  lost: number;
+  firstResponseMinutes: number[];
+  dispositionCoverage: number;
+}
+
+async function conversationQuality(
+  market: MarketCode,
+  from: Date,
+  to: Date
+): Promise<ConversationStats> {
   const row = await one<{
     total: string;
     closed: string;
     with_disposition: string;
     inbound: string;
     won: string;
+    lost: string;
+    lost_price: string;
+    lost_stock: string;
   }>(
     `select count(*)::text as total,
             count(*) filter (where closed_at is not null)::text as closed,
             count(*) filter (where closed_at is not null and disposition is not null)::text as with_disposition,
             count(*) filter (where first_inbound_at is not null)::text as inbound,
-            count(*) filter (where disposition = 'won')::text as won
+            count(*) filter (where disposition = 'won')::text as won,
+            count(*) filter (where disposition = 'lost')::text as lost,
+            count(*) filter (where lost_reason = 'price')::text as lost_price,
+            count(*) filter (where lost_reason = 'no_stock')::text as lost_stock
        from conversations
       where market = $1 and created_at >= $2 and created_at < $3`,
     [market, from, to]
   );
+
+  const responseRows = await many<{ minutes: string }>(
+    `select extract(epoch from (first_response_at - first_inbound_at)) / 60 as minutes
+       from conversations
+      where market = $1 and created_at >= $2 and created_at < $3
+        and first_inbound_at is not null and first_response_at is not null
+        and first_response_at >= first_inbound_at`,
+    [market, from, to]
+  );
+
+  const closed = Number(row?.closed ?? '0');
+  const withDisposition = Number(row?.with_disposition ?? '0');
   return {
     total: Number(row?.total ?? '0'),
-    closed: Number(row?.closed ?? '0'),
-    withDisposition: Number(row?.with_disposition ?? '0'),
+    closed,
+    withDisposition,
     inbound: Number(row?.inbound ?? '0'),
     won: Number(row?.won ?? '0'),
+    lost: Number(row?.lost ?? '0'),
+    lostPrice: Number(row?.lost_price ?? '0'),
+    lostStock: Number(row?.lost_stock ?? '0'),
+    firstResponseMinutes: responseRows
+      .map((entry) => Number(entry.minutes))
+      .filter((value) => Number.isFinite(value)),
+    dispositionCoverage: closed > 0 ? withDisposition / closed : 0,
   };
+}
+
+async function approvalLatencyHours(
+  market: MarketCode,
+  from: Date,
+  to: Date
+): Promise<number[]> {
+  const rows = await many<{ hours: string }>(
+    `select extract(epoch from (owner_decision_at - created_at)) / 3600 as hours
+       from orders
+      where market = $1 and created_at >= $2 and created_at < $3
+        and owner_decision_at is not null and owner_decision_at >= created_at`,
+    [market, from, to]
+  );
+  return rows.map((entry) => Number(entry.hours)).filter((value) => Number.isFinite(value));
 }
 
 export async function computeMetrics(input: MetricsInput): Promise<MetricsResult> {
@@ -632,6 +683,120 @@ export async function computeMetrics(input: MetricsInput): Promise<MetricsResult
       'pct',
       `عينة صغيرة (${conversations.closed})`,
       { sampleSize: conversations.closed, source: 'conversations' }
+    );
+  }
+
+  // ---- conversation speed and loss ----
+  const responseTimes = conversations.firstResponseMinutes;
+  if (responseTimes.length >= MIN_SAMPLE) {
+    const medianMinutes = median(responseTimes);
+    const sorted = [...responseTimes].sort((a, b) => a - b);
+    const p90 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))] ?? null;
+    facts['m_first_response_median'] = fact({
+      id: 'm_first_response_median',
+      label: 'وسيط زمن أول رد',
+      value: medianMinutes === null ? null : round(medianMinutes, 1),
+      unit: 'minutes',
+      coverage: conversations.inbound > 0 ? responseTimes.length / conversations.inbound : 0,
+      inputs: [`conversations:${responseTimes.length}`],
+      source: 'conversations',
+      sampleSize: responseTimes.length,
+    });
+    facts['m_first_response_p90'] = fact({
+      id: 'm_first_response_p90',
+      label: 'زمن أول رد (p90)',
+      value: p90 === null ? null : round(p90, 1),
+      unit: 'minutes',
+      coverage: conversations.inbound > 0 ? responseTimes.length / conversations.inbound : 0,
+      inputs: [`conversations:${responseTimes.length}`],
+      source: 'conversations',
+      sampleSize: responseTimes.length,
+    });
+  } else {
+    facts['m_first_response_median'] = unavailable(
+      'm_first_response_median',
+      'وسيط زمن أول رد',
+      'minutes',
+      `عينة صغيرة (${responseTimes.length})`,
+      { source: 'conversations', sampleSize: responseTimes.length }
+    );
+  }
+
+  const closedWithDisposition = conversations.withDisposition;
+  if (closedWithDisposition >= 15) {
+    facts['m_price_objection_share'] = fact({
+      id: 'm_price_objection_share',
+      label: 'حصة الاعتراض على السعر',
+      value: round(conversations.lostPrice / closedWithDisposition, 4),
+      unit: 'pct',
+      coverage: conversations.dispositionCoverage,
+      inputs: [`lost_price:${conversations.lostPrice}`, `closed:${closedWithDisposition}`],
+      source: 'conversations',
+      sampleSize: closedWithDisposition,
+    });
+  } else {
+    facts['m_price_objection_share'] = unavailable(
+      'm_price_objection_share',
+      'حصة الاعتراض على السعر',
+      'pct',
+      `عينة صغيرة (${closedWithDisposition}) — محتاج ١٥ محادثة مغلقة على الأقل`,
+      { source: 'conversations', sampleSize: closedWithDisposition }
+    );
+  }
+
+  const aov = facts['m_aov']?.available ? (facts['m_aov'].value ?? 0) : null;
+  if (aov !== null && conversations.lost > 0) {
+    facts['m_lost_value'] = fact({
+      id: 'm_lost_value',
+      label: 'قيمة المحادثات الخاسرة',
+      value: round(aov * conversations.lost),
+      unit,
+      coverage: conversations.dispositionCoverage,
+      inputs: [`lost:${conversations.lost}`, `aov:${aov}`],
+      source: 'conversations',
+      sampleSize: conversations.lost,
+    });
+    facts['m_stockout_loss'] = fact({
+      id: 'm_stockout_loss',
+      label: 'خسارة نفاد المخزون',
+      value: round(aov * conversations.lostStock),
+      unit,
+      coverage: conversations.dispositionCoverage,
+      inputs: [`lost_stock:${conversations.lostStock}`, `aov:${aov}`],
+      source: 'conversations',
+      sampleSize: conversations.lostStock,
+    });
+  } else {
+    const reason = aov === null ? 'متوسط قيمة الطلب غير متاح، فالقيمة الخاسرة مش قابلة للحساب.' : 'مفيش محادثات مسجّلة كخاسرة.';
+    facts['m_lost_value'] = unavailable('m_lost_value', 'قيمة المحادثات الخاسرة', unit, reason, {
+      source: 'conversations',
+    });
+    facts['m_stockout_loss'] = unavailable('m_stockout_loss', 'خسارة نفاد المخزون', unit, reason, {
+      source: 'conversations',
+    });
+  }
+
+  // ---- approval latency ----
+  const approvals = await approvalLatencyHours(input.market, input.from, input.to);
+  if (approvals.length >= MIN_SAMPLE) {
+    const medianApproval = median(approvals);
+    facts['m_approval_latency'] = fact({
+      id: 'm_approval_latency',
+      label: 'وسيط زمن اعتماد الطلب',
+      value: medianApproval === null ? null : round(medianApproval, 1),
+      unit: 'days',
+      coverage: 1,
+      inputs: [`orders:${approvals.length}`],
+      source: 'orders',
+      sampleSize: approvals.length,
+    });
+  } else {
+    facts['m_approval_latency'] = unavailable(
+      'm_approval_latency',
+      'وسيط زمن اعتماد الطلب',
+      'days',
+      `عينة صغيرة (${approvals.length})`,
+      { source: 'orders', sampleSize: approvals.length }
     );
   }
 

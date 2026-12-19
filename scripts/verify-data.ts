@@ -359,6 +359,34 @@ async function main(): Promise<void> {
     JSON.stringify(small.facts['m_refusal_rate'])
   );
 
+  console.log('strategist rules (deterministic findings)');
+  const rules = await import('../server/strategist/rules.ts');
+  const findings = rules.evaluateRules(computed.facts, 'EG');
+  check(
+    'the shipping rule fires with the computed leak',
+    findings.some(
+      (finding) => finding.ruleId === 'margin_leak_shipping' && finding.expectedImpact?.value === 360
+    ),
+    JSON.stringify(findings.map((finding) => finding.ruleId))
+  );
+  check('every finding carries an action', findings.every((finding) => finding.action.length > 0));
+  check('findings are capped at five', findings.length <= 5, `got ${findings.length}`);
+  check(
+    'a recommendation without a number is not shipped as an impact',
+    findings.every((finding) => !finding.expectedImpact || Number.isFinite(finding.expectedImpact.value))
+  );
+
+  const gatedFindings = rules.evaluateRules(small.facts, 'EG');
+  check(
+    'a metric behind its sample gate produces no finding',
+    !gatedFindings.some((finding) => finding.ruleId === 'cod_refusal_spike'),
+    JSON.stringify(gatedFindings.map((finding) => finding.ruleId))
+  );
+  check(
+    'a metric behind its sample gate produces no price-objection finding',
+    !gatedFindings.some((finding) => finding.ruleId === 'price_objection_dominant')
+  );
+
   console.log('inbox loop');
   const { setGraphSender } = await import('../server/meta/graph.ts');
   const { setSalesReplyGenerator } = await import('../server/ai/salesReply.ts');
