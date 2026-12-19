@@ -9,6 +9,16 @@
 - **الذكاء الاصطناعي:** `@google/genai` — موديل `gemini-4-hydrogen`
 - **قاعدة البيانات:** Postgres (Supabase) عبر `pg` — المخطط في `server/schema.sql`
 
+## النشر
+
+الإنتاج على Vercel من ريبو GitHub (`emmara518/SocialMediaAi`)، والتطبيق بيشتغل كـserverless function من `api/index.ts` والـSPA من `dist/`.
+
+- **الدومين الإنتاجي:** https://socialmediaai-henna.vercel.app (لاحقة `-henna` جزء من الاسم، مش مؤقتة)
+- **الفرع:** الشغل على `feat/v1`. فرع الإنتاج في Vercel **مش** بيتغيّر على خطة Hobby، فالنشر بيتم بـ**Promote to Production** لأي deployment للفرع.
+- **الأسرار:** كلها environment variables على Vercel (`DATABASE_URL`, `SESSION_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `APP_URL`, و`META_APP_ID`/`META_APP_SECRET`/`GEMINI_API_KEY` لما تتوفر). مفيش سر في الريبو.
+- **تغيير باسورد الأدمن:** `scripts/set-admin-password.ts` — أمر صريح. تشغيل السيرفر ما بيغيّرش باسورد موجود.
+- **الخطوات الكاملة وفحص ما بعد النشر:** `docs/deploy.md`.
+
 ## التشغيل
 
 ```bash
