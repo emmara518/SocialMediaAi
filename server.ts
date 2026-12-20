@@ -321,20 +321,22 @@ export async function createApp(): Promise<express.Express> {
         res.status(400).json({ error: 'مستخدم غير معروف.' });
         return;
       }
-      if (current?.id === targetId) {
-        res.status(400).json({ error: 'مينفعش تحذف حسابك انت.' });
-        return;
-      }
       const users = await listUsers();
       const target = users.find((user) => user.id === targetId);
       if (!target) {
         res.status(404).json({ error: 'المستخدم مش موجود.' });
         return;
       }
+      // Deleting yourself is allowed only while another admin remains: that is
+      // what lets a bootstrap account clean up after itself.
       const admins = users.filter((user) => user.role === 'admin');
-      if (target.role === 'admin' && admins.length <= 1) {
+      const removingLastAdmin = target.role === 'admin' && admins.length <= 1;
+      if (removingLastAdmin) {
         res.status(400).json({ error: 'مينفعش تشيل آخر حساب مسؤول.' });
         return;
+      }
+      if (current?.id === targetId) {
+        console.log('[users] self-delete', target.email);
       }
       await deleteUser(targetId);
       console.log('[users] deleted', target.email);
