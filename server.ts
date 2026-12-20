@@ -30,10 +30,12 @@ import type {
   ConnectedWhatsAppNumber,
 } from './server/metaOAuth.ts';
 import {
+  createUser,
   ensureAdminUser,
   handleLogin,
   handleLogout,
   handleMe,
+  listUsers,
   pruneExpiredAuthSessions,
   requireAuth,
 } from './server/auth.ts';
@@ -238,6 +240,71 @@ export async function createApp(): Promise<express.Express> {
     }
     await requireAuth(req, res, next);
   }));
+
+  // ---------------- PANEL USERS (admin only) ----------------
+  // A person is added here with their own login; the admin never shares their
+  // password. Only a session whose user has the `admin` role may call it.
+  const requireAdminRole = asyncHandler(
+    async (_req: Request, res: Response, next) => {
+      const user = (res.locals as { user?: { role?: string } }).user;
+      if (!user || user.role !== 'admin') {
+        res.status(403).json({ error: 'الإضافة متاحة لحساب المسؤول بس.' });
+        return;
+      }
+      next();
+    }
+  );
+
+  app.get(
+    '/api/users',
+    requireAdminRole,
+    asyncHandler(async (_req: Request, res: Response) => {
+      res.json({ users: await listUsers() });
+    })
+  );
+
+  app.post(
+    '/api/users',
+    requireAdminRole,
+    asyncHandler(async (req: Request, res: Response) => {
+      if (!isAllowedRequestOrigin(req.headers.origin)) {
+        res.status(403).json({ error: 'Forbidden origin' });
+        return;
+      }
+      const body = (req.body ?? {}) as {
+        email?: string;
+        password?: string;
+        role?: string;
+      };
+      if (!body.email || !body.password) {
+        res.status(400).json({ error: 'البريد وكلمة المرور مطلوبين.' });
+        return;
+      }
+      try {
+        const created = await createUser({
+          email: body.email,
+          password: body.password,
+          role: body.role,
+        });
+        console.log('[users] created', created.email, created.role);
+        res.status(201).json({ user: created });
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message.split(':')[0] : 'CREATE_FAILED';
+        const known: Record<string, string> = {
+          INVALID_EMAIL: 'اكتب بريد إلكتروني صحيح.',
+          INVALID_ROLE: 'الدور لازم يكون admin أو operator.',
+          WEAK_PASSWORD: 'كلمة المرور قصيرة.',
+          EMAIL_TAKEN: 'فيه حساب بالبريد ده بالفعل.',
+        };
+        if (known[message]) {
+          res.status(400).json({ error: known[message] });
+          return;
+        }
+        throw error;
+      }
+    })
+  );
 
   // ---------------- STORE DATA (products, conversations, orders, settings) ----------------
   app.use('/api', createDataRouter());

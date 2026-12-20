@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { one, query } from './db.ts';
+import { many, one, query } from './db.ts';
 
 /**
  * Single-admin authentication.
@@ -41,7 +41,23 @@ const LOGIN_MAX_ATTEMPTS = 8;
 interface AuthUser {
   id: string;
   email: string;
+  role: string;
 }
+
+export interface UserRecord {
+  id: string;
+  email: string;
+  role: string;
+}
+
+/**
+ * Two roles exist: `admin` (the owner: can add people) and `operator` (runs
+ * the shop: products, orders, conversations, publishing). Nothing else in the
+ * app is role-gated today because the app has no destructive endpoints; this
+ * is the one action an operator must not have.
+ */
+export const USER_ROLES = ['admin', 'operator'] as const;
+export type UserRole = (typeof USER_ROLES)[number];
 
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
@@ -160,14 +176,57 @@ export async function getSessionUser(
   token: string | undefined
 ): Promise<AuthUser | null> {
   if (!token) return null;
-  const row = await one<{ id: string; email: string }>(
-    `select u.id, u.email
+  const row = await one<{ id: string; email: string; role: string }>(
+    `select u.id, u.email, u.role
        from auth_sessions s
        join users u on u.id = s.user_id
       where s.token_hash = $1 and s.expires_at > now()`,
     [sha256Hex(token)]
   );
-  return row ? { id: row.id, email: row.email } : null;
+  return row ? { id: row.id, email: row.email, role: row.role } : null;
+}
+
+/**
+ * Adds a person to the panel with their own login. Only an admin session may
+ * call this; the password is hashed here and never logged or returned.
+ */
+export async function createUser(input: {
+  email: string;
+  password: string;
+  role?: string;
+}): Promise<UserRecord> {
+  const email = input.email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    throw new Error('INVALID_EMAIL: اكتب بريد إلكتروني صحيح.');
+  }
+  const role = (input.role || 'operator').trim().toLowerCase();
+  if (!USER_ROLES.includes(role as UserRole)) {
+    throw new Error('INVALID_ROLE: الدور لازم يكون admin أو operator.');
+  }
+  const floor = minPasswordLength();
+  if (input.password.length < floor) {
+    throw new Error(`WEAK_PASSWORD: كلمة المرور لازم ${floor} حرف على الأقل.`);
+  }
+  const existing = await one<{ id: string }>(
+    'select id from users where email = $1',
+    [email]
+  );
+  if (existing) {
+    throw new Error('EMAIL_TAKEN: فيه حساب بالبريد ده بالفعل.');
+  }
+  const passwordHash = await hashPassword(input.password);
+  const id = `user-${sha256Hex(email).slice(0, 16)}`;
+  await query(
+    'insert into users (id, email, password_hash, role) values ($1, $2, $3, $4)',
+    [id, email, passwordHash, role]
+  );
+  return { id, email, role };
+}
+
+export async function listUsers(): Promise<UserRecord[]> {
+  return await many<{ id: string; email: string; role: string }>(
+    'select id, email, role from users order by created_at asc'
+  );
 }
 
 export async function destroySession(token: string | undefined): Promise<void> {

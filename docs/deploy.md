@@ -144,3 +144,32 @@ curl -sS -X POST -H "Authorization: Bearer $VERCEL_TOKEN" \
 ```
 
 الداتابيز مش بتترجع مع النشر — migrations كلها `if not exists` و`add column if not exists`، فالنشر والرجوع مابيكسروش البيانات.
+
+---
+
+## إضافة مستخدم تاني للوحة (بدون مشاركة باسورد)
+
+اللوحة فيها دورين: `admin` (المالك — الوحيد اللي يقدر يضيف ناس) و`operator` (يشغّل المحل: منتجات، طلبات، محادثات، نشر). التطبيق مفيهوش أي endpoint حذف، فالفارق الوحيد بين الدورين دلوقتي هو إضافة المستخدمين.
+
+الإضافة لازم تكون من **جلسة أدمن**، مش من برّه:
+
+```bash
+# 1) سجّل دخول الأدمن وخذ الكوكي
+curl -s -c /tmp/luster.cookies -X POST 'https://socialmediaai-henna.vercel.app/api/login' \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"<ADMIN_EMAIL>","password":"<ADMIN_PASSWORD>"}'
+
+# 2) أضف المستخدم الجديد
+curl -s -b /tmp/luster.cookies -X POST 'https://socialmediaai-henna.vercel.app/api/users' \
+  -H 'Content-Type: application/json' \
+  -H 'Origin: https://socialmediaai-henna.vercel.app' \
+  -d '{"email":"person@example.com","password":"<كلمة مرور ١٠ حروف على الأقل>","role":"operator"}'
+
+# 3) اتأكد من القائمة
+curl -s -b /tmp/luster.cookies 'https://socialmediaai-henna.vercel.app/api/users'
+```
+
+- الباسورد بيتخزّن scrypt بملح عشوائي، ومش بيترجع في أي رد ولا بيتكتب في اللوج.
+- كل حد بحسابه — عشان أثر «مين عمل إيه» يفضل موجود.
+- `role` لو مش مبعوت بيبقى `operator`.
+- تغيير باسورد حساب موجود: `scripts/set-admin-password.ts` (بيشتغل على أي مستخدم بنفس البريد).
