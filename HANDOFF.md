@@ -10,7 +10,7 @@
 | المشروع على Vercel | `socialmediaai` داخل فريق `egypthub` (Hobby) |
 | الفرع | `feat/v1` — `main` مالمسش ومش بيتنشر منه |
 | قاعدة البيانات | Supabase Postgres (Session pooler، `sslmode=require`) |
-| الدخول الحالي | `admin` + باسورد قصير مؤقت للمعاينة |
+| الدخول الحالي | `admin` + باسورد قوي (٢٨ حرف) في الخزنة — الباسورد القصير للمعاينة اتشال |
 | النشر | build واحد لكل دفعة عبر Vercel API (`target=production` + `sha` محدد) |
 | الاختبارات | `npm run db:verify` = 190 PASS / 0 FAIL |
 
@@ -65,7 +65,7 @@ curl -X POST "https://api.vercel.com/v13/deployments?teamId=egypthub&forceNew=1"
 
 1. **موافقة على الروبوت المصقول** (`advisor-robot-v2.svg` مرفق في المحادثة، قبل/بعد على 40px و68px). الموافقة = كوميت + build واحد.
 2. **تطبيق ميتا:** إضافة رقمه في Accounts Center من موبايله (الـSMS مجاش من المتصفح). بعده: `META_APP_ID`/`META_APP_SECRET`/`META_WEBHOOK_VERIFY_TOKEN` → نشر → ربط الصفحة → أول رسالة حقيقية.
-3. **تبديل باسورد المعاينة** قبل أي مشاركة للينك: `ADMIN_EMAIL=admin NEW_ADMIN_PASSWORD=… npx tsx scripts/set-admin-password.ts` ثم شيل `ALLOW_WEAK_ADMIN_PASSWORD`، والتحقق إن `admin/admin` بقى 401.
+3. ~~تبديل باسورد المعاينة~~ — **اتعمل 2026-12-20 03:02**: `admin/admin` = 401، والباسورد الجديد = 200، والـ`/api/me` بيرجّع الأدمن. الباسورد في الخزنة (عنصر `SocialMediaAi admin — luster panel`)، ومفيش `ALLOW_WEAK_ADMIN_PASSWORD` في env الإنتاج.
 4. **الكوتة:** ~20 build متبقي. كل دفعة = 1.
 
 ## 6) حالات متجربتش
