@@ -223,6 +223,10 @@ export async function createUser(input: {
   return { id, email, role };
 }
 
+export async function deleteUser(id: string): Promise<void> {
+  await query('delete from users where id = $1', [id]);
+}
+
 export async function listUsers(): Promise<UserRecord[]> {
   return await many<{ id: string; email: string; role: string }>(
     'select id, email, role from users order by created_at asc'

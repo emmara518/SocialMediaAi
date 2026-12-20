@@ -31,6 +31,7 @@ import type {
 } from './server/metaOAuth.ts';
 import {
   createUser,
+  deleteUser,
   ensureAdminUser,
   handleLogin,
   handleLogout,
@@ -303,6 +304,41 @@ export async function createApp(): Promise<express.Express> {
         }
         throw error;
       }
+    })
+  );
+
+  app.delete(
+    '/api/users/:id',
+    requireAdminRole,
+    asyncHandler(async (req: Request, res: Response) => {
+      if (!isAllowedRequestOrigin(req.headers.origin)) {
+        res.status(403).json({ error: 'Forbidden origin' });
+        return;
+      }
+      const current = (res.locals as { user?: { id?: string } }).user;
+      const targetId = req.params['id'];
+      if (!targetId) {
+        res.status(400).json({ error: 'مستخدم غير معروف.' });
+        return;
+      }
+      if (current?.id === targetId) {
+        res.status(400).json({ error: 'مينفعش تحذف حسابك انت.' });
+        return;
+      }
+      const users = await listUsers();
+      const target = users.find((user) => user.id === targetId);
+      if (!target) {
+        res.status(404).json({ error: 'المستخدم مش موجود.' });
+        return;
+      }
+      const admins = users.filter((user) => user.role === 'admin');
+      if (target.role === 'admin' && admins.length <= 1) {
+        res.status(400).json({ error: 'مينفعش تشيل آخر حساب مسؤول.' });
+        return;
+      }
+      await deleteUser(targetId);
+      console.log('[users] deleted', target.email);
+      res.json({ ok: true });
     })
   );
 
