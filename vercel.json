@@ -34,5 +34,10 @@
       "maxDuration": 60,
       "memory": 1024
     }
+  },
+  "git": {
+    "deploymentEnabled": {
+      "feat/v1": false
+    }
   }
 }
