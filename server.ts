@@ -42,7 +42,8 @@ import { createDataRouter } from './server/data.ts';
 import { asyncHandler, errorHandler } from './server/http.ts';
 import { createStrategistRouter } from './server/strategist/routes.ts';
 import { ingestIncomingMessage } from './server/inbox.ts';
-import { syncConnectionsFromSession } from './server/connections.ts';
+import { findConnection, syncConnectionsFromSession } from './server/connections.ts';
+import { getPageSubscription, subscribePageToApp } from './server/meta/graph.ts';
 import { generateSalesReply } from './server/ai/salesReply.ts';
 import { AiNotConfiguredError, generateJson, generateText, isAiConfigured } from './server/ai/provider.ts';
 
@@ -340,11 +341,34 @@ export async function createApp(): Promise<express.Express> {
       // Persist the accounts the webhook will answer from, encrypted at rest.
       await syncConnectionsFromSession({ ...sessionData, expiresAt: Date.now() });
 
+      // A page that is not subscribed to the app receives no events at all, so
+      // the connection is only complete when Meta confirms the subscription.
+      const pageToSubscribe =
+        sessionData.pages.find((page) => page.id === sessionData.selectedPageId) ??
+        sessionData.pages[0];
+      let webhookSubscriptionOk: boolean | undefined;
+      if (pageToSubscribe) {
+        const subscribed = await subscribePageToApp(
+          pageToSubscribe.id,
+          pageToSubscribe.accessToken
+        );
+        webhookSubscriptionOk = subscribed.ok;
+        if (!subscribed.ok) {
+          console.error(
+            '[meta-oauth] page webhook subscription failed:',
+            pageToSubscribe.id,
+            subscribed.error
+          );
+        }
+      }
+
       res.cookie(SESSION_COOKIE_NAME, sessionId, {
         ...BASE_COOKIE_OPTIONS,
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });
-      res.type('html').send(renderOAuthCallbackHtml(true));
+      res
+        .type('html')
+        .send(renderOAuthCallbackHtml(true, undefined, webhookSubscriptionOk));
     } catch (err) {
       console.error('Meta OAuth callback error:', err);
       res
@@ -379,11 +403,32 @@ export async function createApp(): Promise<express.Express> {
       });
     }
 
+    // Live read, not a stored flag: the card only says "connected" when Meta
+    // itself lists our app as subscribed to the page.
+    let webhookSubscribed: boolean | null = null;
+    if (session) {
+      const pageConnection = await findConnection(
+        'facebook',
+        session.selectedPageId ?? undefined
+      );
+      if (pageConnection?.pageId) {
+        const check = await getPageSubscription(
+          pageConnection.pageId,
+          pageConnection.accessToken
+        );
+        webhookSubscribed = check.subscribed;
+        if (check.error) {
+          console.warn('[meta-status] subscription read failed:', check.error);
+        }
+      }
+    }
+
     res.json({
       oauthConfigured: Boolean(
         process.env['META_APP_ID'] && process.env['META_APP_SECRET']
       ),
       metaConnected: Boolean(session),
+      webhookSubscribed,
       whatsappConnected: Boolean(
         envWhatsappReady || (session?.whatsappNumbers.length ?? 0) > 0
       ),
@@ -400,6 +445,53 @@ export async function createApp(): Promise<express.Express> {
       sessionExpired: await hasExpiredMetaSession(sid),
       recentWebhookEvents: await getRecordedWebhookEvents(),
     });
+  }));
+
+  // Re-subscribes the connected page without making the operator connect
+  // again. Used when the subscribe call failed during the OAuth callback.
+  app.post('/api/integrations/meta/subscribe', asyncHandler(async (req: Request, res: Response) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+
+    const connection = await findConnection('facebook');
+    if (!connection?.pageId) {
+      res.status(400).json({ error: 'مفيش صفحة مربوطة.' });
+      return;
+    }
+
+    const subscribed = await subscribePageToApp(
+      connection.pageId,
+      connection.accessToken
+    );
+    if (!subscribed.ok) {
+      console.error(
+        '[meta-subscribe] retry failed:',
+        connection.pageId,
+        subscribed.error
+      );
+      res
+        .status(502)
+        .json({ error: 'تعذر توصيل أحداث الصفحة. جرّب تاني بعد شوية.' });
+      return;
+    }
+
+    const check = await getPageSubscription(
+      connection.pageId,
+      connection.accessToken
+    );
+    if (!check.subscribed) {
+      console.error(
+        '[meta-subscribe] subscribe returned ok but the page does not list the app'
+      );
+      res.status(502).json({
+        error: 'ميتا قبلت الطلب بس الصفحة لسه مش موصّلة. جرّب تاني بعد شوية.',
+      });
+      return;
+    }
+
+    res.json({ ok: true, webhookSubscribed: true });
   }));
 
   app.post('/api/integrations/meta/select', asyncHandler(async (req: Request, res: Response) => {

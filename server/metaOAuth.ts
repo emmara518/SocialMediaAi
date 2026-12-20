@@ -238,7 +238,8 @@ export function verifyMetaWebhookSignature(
 
 export function renderOAuthCallbackHtml(
   success: boolean,
-  errorMessage?: string
+  errorMessage?: string,
+  webhookSubscriptionOk?: boolean
 ): string {
   // The person on the other side of this window is the shop owner, not an
   // engineer: Meta's own error text (English, sometimes an OAuth code) never
@@ -247,14 +248,16 @@ export function renderOAuthCallbackHtml(
     console.warn('[meta-oauth] callback failed:', errorMessage);
   }
   const payload = success
-    ? { type: 'OAUTH_AUTH_SUCCESS' }
+    ? { type: 'OAUTH_AUTH_SUCCESS', webhookSubscriptionOk: webhookSubscriptionOk !== false }
     : {
         type: 'OAUTH_AUTH_ERROR',
         error: 'الربط مكتملش. جرّب تاني من الشاشة.',
       };
   const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
   const statusText = success
-    ? 'تم الربط. هتقفل النافذة لوحدها.'
+    ? webhookSubscriptionOk === false
+      ? 'تم الربط، بس الأحداث مش متوصلة. اقفل النافذة واضغط «إعادة محاولة توصيل الأحداث» في الإعدادات.'
+      : 'تم الربط. هتقفل النافذة لوحدها.'
     : 'الربط مكتملش. اقفل النافذة وجرّب تاني.';
 
   return `<!doctype html>

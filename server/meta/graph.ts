@@ -101,6 +101,45 @@ export function graphSend(input: GraphSendInput): Promise<GraphSendResult> {
   return (override ?? realSend)(input);
 }
 
+/**
+ * Reads which apps the Page is currently sending webhook events to. The
+ * connect flow's success is judged by this, not by the call above returning
+ * 200: Meta can accept the subscribe request and still not list the app.
+ */
+export async function getPageSubscription(
+  pageId: string,
+  accessToken: string
+): Promise<{ subscribed: boolean; appIds: string[]; error?: string }> {
+  try {
+    const response = await fetch(
+      `${GRAPH_BASE}/${encodeURIComponent(pageId)}/subscribed_apps`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    const data = (await response.json().catch(() => ({}))) as {
+      data?: Array<{ id?: string }>;
+      error?: { message?: string };
+    };
+    if (!response.ok) {
+      return {
+        subscribed: false,
+        appIds: [],
+        error: data.error?.message || 'تعذر قراءة اشتراك الصفحة في التطبيق.',
+      };
+    }
+    const appIds = (data.data ?? [])
+      .map((entry) => entry.id)
+      .filter((id): id is string => Boolean(id));
+    const ourAppId = (process.env['META_APP_ID'] || '').trim();
+    return { subscribed: Boolean(ourAppId) && appIds.includes(ourAppId), appIds };
+  } catch {
+    return {
+      subscribed: false,
+      appIds: [],
+      error: 'تعذر الاتصال بخوادم Meta لقراءة اشتراك الصفحة.',
+    };
+  }
+}
+
 /** Without this, Meta never delivers messages for the page to our webhook. */
 export async function subscribePageToApp(
   pageId: string,

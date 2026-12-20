@@ -38,6 +38,11 @@ export interface MetaIntegrationsStatus {
   whatsappConnected: boolean;
   whatsappEnvConfigured: boolean;
   webhookVerifyConfigured: boolean;
+  /**
+   * Whether Meta currently lists our app as subscribed to the connected page.
+   * null while nothing is connected or the read failed.
+   */
+  webhookSubscribed: boolean | null;
   /** A Meta session exists but its 60-day token window has passed. */
   sessionExpired: boolean;
   pages: MetaPageItem[];
@@ -136,6 +141,19 @@ export async function sendMetaTestMessage(payload: {
     throw new Error(data.error || 'فشل إرسال الرسالة عبر Meta API.');
   }
   return { messageId: data.messageId ?? null };
+}
+
+export async function resubscribeMetaWebhook(): Promise<void> {
+  const res = await fetch('/api/integrations/meta/subscribe', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'تعذر توصيل أحداث الصفحة.');
+  }
 }
 
 export async function disconnectMetaAccount(): Promise<void> {

@@ -100,8 +100,12 @@ interface Props {
   connecting: boolean;
   failed?: boolean;
   channels?: { facebook: boolean; instagram: boolean; whatsapp: boolean };
+  /** Live state from Meta: is the page actually sending us events? */
+  webhookSubscribed?: boolean | null;
+  resubscribing?: boolean;
   onConnect: () => void;
   onDisconnect: () => void;
+  onResubscribe?: () => void;
 }
 
 export function MetaConnectCard({
@@ -109,12 +113,22 @@ export function MetaConnectCard({
   connecting,
   failed,
   channels,
+  webhookSubscribed,
+  resubscribing,
   onConnect,
   onDisconnect,
+  onResubscribe,
 }: Props) {
   const state = metaConnectState(status, connecting, Boolean(failed));
   const copy = COPY[state];
   const connected = state === 'connected';
+  // A connected page that Meta does not list as subscribed receives nothing.
+  // Saying "messages arrive here" in that state would be a lie, so the card
+  // says what is true and offers the one action that fixes it.
+  const subscriptionBroken = connected && webhookSubscribed === false;
+  const body = subscriptionBroken
+    ? 'الصفحة مربوطة، بس ميتا لسه مش بتبعت لنا الرسائل والتعليقات.'
+    : copy.body;
 
   // Orange and purple both mean "there is something for you to do". When there
   // is nothing to do, the card is quiet: no colour shouting at the operator.
@@ -151,7 +165,19 @@ export function MetaConnectCard({
         <h2 className="text-lg font-extrabold">{copy.title}</h2>
       </div>
 
-      <p className={`text-sm leading-relaxed ${textSub}`}>{copy.body}</p>
+      <p className={`text-sm leading-relaxed ${textSub}`}>{body}</p>
+
+      {subscriptionBroken && onResubscribe && (
+        <button
+          type="button"
+          onClick={onResubscribe}
+          disabled={Boolean(resubscribing)}
+          className="w-full min-h-[48px] rounded-[14px] bg-white text-[#5B21B6] text-base font-extrabold flex items-center justify-center gap-2 hover:bg-[#FAF8FF] active:scale-[0.98] disabled:opacity-70"
+        >
+          <RefreshCw className={`w-4 h-4 ${resubscribing ? 'animate-spin' : ''}`} />
+          <span>إعادة محاولة توصيل الأحداث</span>
+        </button>
+      )}
 
       {channels && (
         <div className="flex flex-wrap gap-2">

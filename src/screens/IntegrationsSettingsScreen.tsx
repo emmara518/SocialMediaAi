@@ -28,6 +28,7 @@ import {
   fetchMetaAuthorizeUrl,
   fetchMetaIntegrationsStatus,
   isTrustedOAuthOrigin,
+  resubscribeMetaWebhook,
   selectMetaChannel,
   sendMetaTestMessage,
 } from '../services/metaIntegrationsService';
@@ -48,6 +49,7 @@ export function IntegrationsSettingsScreen() {
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [connecting, setConnecting] = useState(false);
   const [connectFailed, setConnectFailed] = useState(false);
+  const [resubscribing, setResubscribing] = useState(false);
   const deadlineRef = useRef<number | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
@@ -107,7 +109,13 @@ export function IntegrationsSettingsScreen() {
         popupRef.current = null;
         setConnecting(false);
         setError(null);
-        setSuccessNotice('تم ربط حساب Meta وجلب الصفحات والقنوات بنجاح.');
+        if (event.data.webhookSubscriptionOk === false) {
+          setError(
+            'تم ربط الحساب، بس ميتا لسه مش بتبعت لنا الرسائل والتعليقات. اضغط «إعادة محاولة توصيل الأحداث».'
+          );
+        } else {
+          setSuccessNotice('تم ربط حساب Meta وجلب الصفحات والقنوات بنجاح.');
+        }
         loadStatus();
       } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
         window.clearTimeout(deadlineRef.current);
@@ -179,6 +187,23 @@ export function IntegrationsSettingsScreen() {
       setError(
         err instanceof Error ? err.message : 'تعذر بدء الربط مع Meta.'
       );
+    }
+  };
+
+  const handleResubscribe = async () => {
+    setError(null);
+    setSuccessNotice(null);
+    setResubscribing(true);
+    try {
+      await resubscribeMetaWebhook();
+      setSuccessNotice('تم توصيل أحداث الصفحة. الرسائل والتعليقات هتوصل هنا.');
+      await loadStatus();
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : 'تعذر توصيل أحداث الصفحة.'
+      );
+    } finally {
+      setResubscribing(false);
     }
   };
 
@@ -325,8 +350,11 @@ export function IntegrationsSettingsScreen() {
                 instagram: Boolean(linkedInstagram),
                 whatsapp: Boolean(status?.whatsappConnected),
               }}
+              webhookSubscribed={status?.webhookSubscribed ?? null}
+              resubscribing={resubscribing}
               onConnect={handleConnectMeta}
               onDisconnect={handleDisconnect}
+              onResubscribe={handleResubscribe}
             />
 
             {status && status.metaConnected && status.pages.length > 0 && (
